@@ -80,3 +80,11 @@ test('the key uses the old app seven voice fields', () => {
   assert.deepEqual(Object.keys(voiceKeyFields(profile, 100)),
     ['voiceType', 'resourceId', 'cluster', 'speedRatio', 'volumeRatio', 'sampleRate', 'url'])
 })
+
+test('cache keys are tenant scoped', () => {
+  const a = sentenceKey({ text: '同一句。', profile, speed: 100, tenantId: 'tenant-a', roomId: 'r1' })
+  const b = sentenceKey({ text: '同一句。', profile, speed: 100, tenantId: 'tenant-b', roomId: 'r1' })
+  const c = sentenceKey({ text: '同一句。', profile, speed: 100, tenantId: 'tenant-a', roomId: 'r2' })
+  assert.notEqual(a, b, 'different tenants never share a cached sentence')
+  assert.notEqual(a, c, 'different rooms never share a cached sentence')
+})

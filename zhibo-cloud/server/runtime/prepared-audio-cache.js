@@ -17,12 +17,12 @@ import { createHash } from 'node:crypto'
  * round-trip between two segments, and losing it on restart costs time, not
  * correctness. Durable storage already exists for the stationary round.
  */
-export function preparedAudioKey({ text, profile, speed, source }) {
+export function preparedAudioKey({ text, profile, speed, source, tenantId = '', roomId = '' }) {
   // The stored voice profile carries a revision that moves on every edit, so the
   // whole snapshot is part of the key: a change of voice, endpoint or credential
   // can never be served from an older entry.
   return createHash('sha256').update(JSON.stringify({
-    text, source, speed,
+    tenantId, roomId, text, source, speed,
     voice: profile ? [profile.revision, profile.voice, profile.connection_options] : null,
     format: 'mp3',
   })).digest('hex')
@@ -42,6 +42,7 @@ export function createPreparedAudioCache({ maxBytes = 64 * 1024 * 1024, now = Da
     return {
       bytes: entry.bytes,
       sentenceEndMs: entry.sentenceEndMs,
+      metadata: entry.metadata,
       durationMs: entry.durationMs,
       release: () => { if (!released) { released = true; entry.refs -= 1 } },
     }
@@ -54,7 +55,7 @@ export function createPreparedAudioCache({ maxBytes = 64 * 1024 * 1024, now = Da
     return grab(entry)
   }
 
-  function insert(key, { bytes: buffer, sentenceEndMs, durationMs }) {
+  function insert(key, { bytes: buffer, sentenceEndMs, durationMs, metadata }) {
     if (!buffer?.length) return null
     if (buffer.length > maxBytes) return null
     const existing = entries.get(key)
@@ -66,7 +67,7 @@ export function createPreparedAudioCache({ maxBytes = 64 * 1024 * 1024, now = Da
       bytes -= old.bytes.length
     }
     if (bytes + buffer.length > maxBytes) return null
-    const entry = { key, bytes: buffer, sentenceEndMs, durationMs, refs: 0, at: now() }
+    const entry = { key, bytes: buffer, sentenceEndMs, durationMs, metadata, refs: 0, at: now() }
     entries.set(key, entry)
     bytes += buffer.length
     return grab(entry)

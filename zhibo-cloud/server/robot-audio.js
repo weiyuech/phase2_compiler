@@ -5,6 +5,7 @@ import { synthesizePreview } from './preview-tts.js'
 import { createPreparedAudioCache, preparedAudioKey } from './runtime/prepared-audio-cache.js'
 import { assembleSentences, createSentenceAudioCache, slicePcmBySentences } from './runtime/sentence-audio.js'
 import { decodeLegacyMp3 } from './runtime/legacy-audio.js'
+import { createDecodeLimiter } from './runtime/decode-limiter.js'
 import { completePrompt, rewritePoint } from './rewriter.js'
 import { readDelivery } from './delivery-config.js'
 import { getSetService } from './profiles.js'
@@ -105,6 +106,7 @@ const decision = text => {
 export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch, synthesize = synthesizePreview,
   preparedCache = createPreparedAudioCache(),
   sentenceCache = createSentenceAudioCache(),
+  decodeLimiter = createDecodeLimiter({ concurrency: 2, maxWaiters: 32 }),
   now = Date.now, production = process.env.NODE_ENV === 'production' } = {}) {
   const parsed = new URL(origin)
   if (parsed.origin !== origin || (parsed.protocol !== 'https:' && (production
@@ -336,12 +338,16 @@ export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch
         // The caller decides the delivery format; see PlaybackCoordinator.pcmFor.
         if (pcm === true) {
           const assembled = await assembleSentences({
-            text: spoken, profile: data.profile, speed: speechRate, cache: sentenceCache, signal: controller.signal,
+            text: spoken, profile: data.profile, speed: speechRate, tenantId, roomId,
+            cache: sentenceCache, signal: controller.signal,
             synthesizeSentence: async sentence => {
               const part = await synthesize({ profile: data.profile, secrets: data.secrets, text: sentence,
                 speechRate, sampleRate: 16000, streamingTimeout: false, signal: controller.signal })
               if (part?.mime !== 'audio/mpeg') throw invalid()
-              return { pcm: await decodeLegacyMp3(part.bytes, { signal: controller.signal }) }
+              const releaseSlot = await decodeLimiter.acquire(controller.signal)
+              try {
+                return { pcm: await decodeLegacyMp3(part.bytes, { signal: controller.signal }) }
+              } finally { releaseSlot() }
             },
           })
           await verify()
@@ -358,7 +364,8 @@ export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch
         // reused whole — audio, measured duration and final cue list — so the next
         // tour point or transit loop starts without a provider round-trip and
         // without re-measuring silence.
-        cacheKey = preparedAudioKey({ text: spoken, profile: data.profile, speed: speechRate, source })
+        cacheKey = preparedAudioKey({ text: spoken, profile: data.profile, speed: speechRate,
+          source, tenantId, roomId })
         cached = preparedCache?.acquire(cacheKey) ?? null
         if (cached) {
           bytes = cached.bytes

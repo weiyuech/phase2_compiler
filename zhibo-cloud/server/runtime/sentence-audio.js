@@ -111,9 +111,10 @@ export function voiceKeyFields(profile, speed, sampleRate = 16000) {
   }
 }
 
-export function sentenceKey({ text, profile, speed }) {
+export function sentenceKey({ text, profile, speed, tenantId = '', roomId = '' }) {
   const voice = voiceKeyFields(profile, speed)
   return createHash('sha256').update(JSON.stringify({
+    tenantId, roomId,
     text,
     voice: ['voiceType', 'resourceId', 'cluster', 'speedRatio', 'volumeRatio', 'sampleRate', 'url']
       .map(key => [key, voice[key]]),
@@ -183,7 +184,7 @@ export function slicePcmBySentences(pcm, sentenceEndMs) {
  *
  * `synthesizeSentence(text)` resolves `{ pcm }` — already decoded, 16 kHz mono
  * signed 16-bit — and is only called for a cache miss. */
-export async function assembleSentences({ text, profile, speed, cache, synthesizeSentence, signal }) {
+export async function assembleSentences({ text, profile, speed, tenantId, roomId, cache, synthesizeSentence, signal }) {
   const sentences = splitSentences(text)
   if (!sentences.length) throw new Error('SENTENCE_AUDIO_EMPTY')
   const buffers = []
@@ -192,7 +193,7 @@ export async function assembleSentences({ text, profile, speed, cache, synthesiz
   let synthesized = 0
   for (const sentence of sentences) {
     signal?.throwIfAborted()
-    const key = sentenceKey({ text: sentence, profile, speed })
+    const key = sentenceKey({ text: sentence, profile, speed, tenantId, roomId })
     let pcm = null
     const cached = cache?.acquire(key)
     if (cached) { pcm = cached.pcm; cached.release() }
