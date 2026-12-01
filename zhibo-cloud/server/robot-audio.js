@@ -4,7 +4,7 @@ import { parseBuffer } from 'music-metadata'
 import { synthesizePreview } from './preview-tts.js'
 import { createPreparedAudioCache, preparedAudioKey } from './runtime/prepared-audio-cache.js'
 import { assembleSentences, createSentenceAudioCache, slicePcmBySentences } from './runtime/sentence-audio.js'
-import { decodeLegacyMp3 } from './runtime/legacy-audio.js'
+import { decodeLegacyMp3, decodeLegacyMp3Stream } from './runtime/legacy-audio.js'
 import { createDecodeLimiter } from './runtime/decode-limiter.js'
 import { completePrompt, rewritePoint } from './rewriter.js'
 import { readDelivery } from './delivery-config.js'
@@ -346,7 +346,18 @@ export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch
               if (part?.mime !== 'audio/mpeg') throw invalid()
               const releaseSlot = await decodeLimiter.acquire(controller.signal)
               try {
-                return { pcm: await decodeLegacyMp3(part.bytes, { signal: controller.signal }) }
+                const chunks = []
+                let size = 0
+                await decodeLegacyMp3Stream(part.bytes, {
+                  signal: controller.signal,
+                  onChunk: chunk => {
+                    const copy = Buffer.from(chunk)
+                    size += copy.length
+                    chunks.push(copy)
+                  },
+                })
+                if (!size || size % 2) throw invalid()
+                return { pcm: Buffer.concat(chunks, size) }
               } finally { releaseSlot() }
             },
           })
