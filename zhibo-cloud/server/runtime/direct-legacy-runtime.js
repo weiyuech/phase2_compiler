@@ -84,6 +84,12 @@ export async function createDirectLegacyRuntime(app, {
   if (!prepareAudio) throw new Error('prepareAudio is required for direct legacy playback')
   // One speaker lease for every source in this runtime, shared across rooms.
   const arbiter = createSpeechArbiter()
+  // A prefetch produces the finished segment — rewritten text included — and
+  // hands it to the play that follows. It is never re-prepared.
+  const preparedStash = new Map()
+  const stashKey = context => JSON.stringify([context.tenantId, context.roomId,
+    context.source, context.pointId || '', context.text || ''])
+  const stashTtlMs = 5 * 60 * 1000
   const readConfig = async () => {
     if (loadConfig) {
       const rows = await loadConfig()
@@ -421,13 +427,17 @@ export async function createDirectLegacyRuntime(app, {
    * is thrown away. A failed prefetch costs time, never correctness. */
   async function prefetch(context) {
     if (!prepareAudio) return { prepared: false }
+    const key = stashKey(context)
     try {
-      await prepareAudio({
+      const prepared = await prepareAudio({
         tenantId: context.tenantId, roomId: context.roomId, deviceId: context.deviceId,
         pointId: context.pointId, source: context.source, text: context.text || '',
-        playbackMode: context.playbackMode || 'repeat-one', pcm: true,
+        playbackMode: context.playbackMode || 'repeat-one', pcm: true, prefetch: true,
         signal: context.signal, isCurrent: () => !context.signal?.aborted,
       })
+      // Keep the whole result: the rewrite is inside it, so the following play
+      // never calls the model a second time for the same segment.
+      preparedStash.set(key, { prepared, at: now() })
       return { prepared: true }
     } catch {
       return { prepared: false }
@@ -502,13 +512,18 @@ export async function createDirectLegacyRuntime(app, {
     }
     void (async () => {
       try {
-        const prepared = await prepareAudio({
-          tenantId: entry.config.tenantId, roomId: entry.config.roomId, deviceId: entry.config.deviceId,
-          pointId: source === 'tour' ? context.pointId : 'transit', source, text: context.text || '',
-          playbackMode: context.playbackMode || 'repeat-one', signal: controller.signal,
-          isCurrent: () => !controller.signal.aborted && context.isCurrent?.() !== false
-            && entry.playbacks.get(source) === playback && entry.socket === playback.socket,
-        })
+        const key = stashKey({ ...context, source })
+        const stashed = preparedStash.get(key)
+        preparedStash.delete(key)
+        const prepared = stashed && now() - stashed.at <= stashTtlMs
+          ? stashed.prepared
+          : await prepareAudio({
+            tenantId: entry.config.tenantId, roomId: entry.config.roomId, deviceId: entry.config.deviceId,
+            pointId: source === 'tour' ? context.pointId : 'transit', source, text: context.text || '',
+            playbackMode: context.playbackMode || 'repeat-one', signal: controller.signal,
+            isCurrent: () => !controller.signal.aborted && context.isCurrent?.() !== false
+              && entry.playbacks.get(source) === playback && entry.socket === playback.socket,
+          })
         // The caller needs the prepared audio's real duration and route to bill
         // and to decide pacing; it cannot know them before preparation.
         context.onPrepared?.({

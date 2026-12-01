@@ -330,3 +330,36 @@ test('a barrage reply takes a sentence boundary and never cuts the sentence in f
     await robot.stop()
   }
 })
+
+test('a prefetched segment is consumed by the following play without re-preparing', async () => {
+  const robot = createFakeRobot()
+  await robot.start()
+  let preparations = 0
+  const advances = []
+  const units = [Buffer.alloc(2 * 32, 4)]
+  const runtime = await createDirectLegacyRuntime({
+    legacyTourRuntime: { handlePlaybackAdvance: input => advances.push(input) },
+  }, {
+    config: [{ tenantId: TENANT, roomId: ROOM, deviceId: DEVICE, url: robot.url }],
+    prepareAudio: async input => { preparations++; return { units, durationMs: 40, route: 'tts', input } },
+    reconnectMs: 100000,
+  })
+  try {
+    assert.ok(await robot.waitFor(() => runtime.connectionStatus(context).heartbeatFresh), 'heartbeat arrived')
+    const point = { ...context, source: 'tour', pointId: 'point-1', text: '第一句。' }
+    assert.equal((await runtime.prefetch(point)).prepared, true)
+    assert.equal(preparations, 1, 'prefetch prepares once')
+    await runtime.play(point)
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline && !advances.length) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(preparations, 1, 'play reused the finished segment; the model was not called again')
+    assert.ok(advances.length, 'the segment played')
+
+    // A changed text is a different segment and must not reuse the stash.
+    await runtime.play({ ...point, text: '换了一句。' })
+    assert.equal(preparations, 2, 'edited text is prepared afresh')
+  } finally {
+    await runtime.close()
+    await robot.stop()
+  }
+})

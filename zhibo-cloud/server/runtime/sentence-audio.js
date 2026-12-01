@@ -24,32 +24,99 @@ const BYTES_PER_MS = (SAMPLE_RATE * BYTES_PER_SAMPLE) / 1000 // 32 bytes per ms
  * stay exact even when one sentence is cached and the next is fresh.
  */
 
-/** Split on sentence-final punctuation and blank lines, keeping the marks.
- * Fragments shorter than four characters are merged forward: a lone "好。" is a
- * poor synthesis unit and produces a clipped, unnatural utterance. */
-export function splitSentences(text) {
-  const source = String(text ?? '').replace(/\r\n/g, '\n').trim()
-  if (!source) return []
-  const parts = source
-    .split(/(?<=[。！？!?…；;])|\n{2,}/u)
-    .map(part => part.replace(/\n+$/u, '').trim())
-    .filter(Boolean)
-  const sentences = []
-  for (const part of parts) {
-    const previous = sentences[sentences.length - 1]
-    if (previous !== undefined && (previous.length < 4 || part.length < 4)) {
-      sentences[sentences.length - 1] = previous + part
-    } else {
-      sentences.push(part)
+// Ported verbatim from src/tts/sentence-preparation.js (old app, 2026-11-24).
+// No local refinements: what the old app considers one sentence is what this
+// server synthesises, caches and arbitrates.
+const ABBREVIATIONS = /(?:\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e)|(?:\b[A-Za-z]\.)+[A-Za-z])\.$/i
+const CLOSERS = /[”’"'」』）)\]】》]/
+const MAX_SENTENCE_CODEPOINTS = 500
+const NUMBER_CHARACTER = /[0-9０-９]/u
+
+function splitsNumber(characters, index) {
+  const left = characters[index - 1], right = characters[index]
+  return (NUMBER_CHARACTER.test(left || '') && /[0-9０-９.,，．]/u.test(right || ''))
+    || (/[.,，．]/u.test(left || '') && NUMBER_CHARACTER.test(right || ''))
+}
+
+function splitLongSentence(sentence) {
+  if (sentence.length <= MAX_SENTENCE_CODEPOINTS) return [sentence]
+  const characters = Array.from(sentence)
+  const parts = []
+  let start = 0
+  while (characters.length - start > MAX_SENTENCE_CODEPOINTS) {
+    const limit = start + MAX_SENTENCE_CODEPOINTS
+    const minimum = start + Math.floor(MAX_SENTENCE_CODEPOINTS / 2)
+    let end = limit
+    let separatorFound = false
+    for (let boundary = limit; boundary >= minimum; boundary--) {
+      if (/[，,、\s]/u.test(characters[boundary - 1]) && !splitsNumber(characters, boundary)) {
+        end = boundary
+        separatorFound = true
+        break
+      }
     }
+    if (!separatorFound) {
+      while (end > minimum && splitsNumber(characters, end)) end--
+      if (splitsNumber(characters, end)) end = limit
+    }
+    const part = characters.slice(start, end).join('').trim()
+    if (part) parts.push(part)
+    start = end
   }
-  return sentences
+  const tail = characters.slice(start).join('').trim()
+  if (tail) parts.push(tail)
+  return parts
+}
+
+export function splitSentences(text, { splitOnSemicolons = true } = {}) {
+  const value = String(text || '').trim()
+  if (!value) return []
+  const sentences = []
+  let start = 0
+  for (let index = 0; index < value.length; index++) {
+    const char = value[index]
+    if (!'。！？!?.'.includes(char) && !(splitOnSemicolons && '；;'.includes(char))) continue
+    if (char === '.') {
+      if (/\d/.test(value[index - 1] || '') && /\d/.test(value[index + 1] || '')) continue
+      if (/[A-Za-z0-9]/.test(value[index + 1] || '')) continue
+      if (ABBREVIATIONS.test(value.slice(start, index + 1))) continue
+      if (/\b[A-Z]\.$/.test(value.slice(start, index + 1))) continue
+    }
+    while (index + 1 < value.length && '。！？!?…'.includes(value[index + 1])) index++
+    while (index + 1 < value.length && value[index + 1] === '.' && char === '.') index++
+    while (index + 1 < value.length && CLOSERS.test(value[index + 1])) index++
+    const sentence = value.slice(start, index + 1).trim()
+    if (sentence) sentences.push(sentence)
+    start = index + 1
+  }
+  const tail = value.slice(start).trim()
+  if (tail) sentences.push(tail)
+  return sentences.flatMap(splitLongSentence)
+}
+
+// The old app keys a sentence by seven explicit voice fields, not by a
+// database revision. Map the stored profile onto the same seven slots so an
+// edit of voice, endpoint, cluster, resource, speed, volume or sample rate
+// invalidates exactly as it does there.
+export function voiceKeyFields(profile, speed, sampleRate = 16000) {
+  const options = profile?.connection_options ?? {}
+  return {
+    voiceType: profile?.voice ?? '',
+    resourceId: options.ttsResourceId ?? '',
+    cluster: options.ttsCluster ?? '',
+    speedRatio: speed ?? 0,
+    volumeRatio: options.ttsVolume ?? 0,
+    sampleRate,
+    url: options.endpoint ?? options.url ?? '',
+  }
 }
 
 export function sentenceKey({ text, profile, speed }) {
+  const voice = voiceKeyFields(profile, speed)
   return createHash('sha256').update(JSON.stringify({
-    text, speed,
-    voice: profile ? [profile.revision, profile.voice, profile.connection_options] : null,
+    text,
+    voice: ['voiceType', 'resourceId', 'cluster', 'speedRatio', 'volumeRatio', 'sampleRate', 'url']
+      .map(key => [key, voice[key]]),
     format: 'pcm16k',
   })).digest('hex')
 }

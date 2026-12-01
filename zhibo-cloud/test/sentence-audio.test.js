@@ -1,18 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { splitSentences, sentenceKey, createSentenceAudioCache, assembleSentences } from '../server/runtime/sentence-audio.js'
+import { splitSentences, sentenceKey, createSentenceAudioCache, assembleSentences, voiceKeyFields } from '../server/runtime/sentence-audio.js'
 
 const profile = { revision: 1, voice: 'BV700', connection_options: { endpoint: 'https://tts' } }
 // 20 ms of 16 kHz mono s16 per unit keeps the arithmetic readable.
 const pcmOf = ms => Buffer.alloc(ms * 32, 1)
 const synth = () => { const calls = []; const fn = async text => { calls.push(text); return { pcm: pcmOf(20 * text.length) } }; fn.calls = calls; return fn }
 
-test('sentences split on final punctuation and blank lines, short ones merge forward', () => {
+test('sentence splitting is the old app rule: punctuation owns boundaries', () => {
   assert.deepEqual(splitSentences('第一句。第二句！第三句？'), ['第一句。', '第二句！', '第三句？'])
-  assert.deepEqual(splitSentences('段落一。\n\n段落二。'), ['段落一。', '段落二。'])
-  assert.deepEqual(splitSentences('好。这是一句完整的话。'), ['好。这是一句完整的话。'], 'a two-character fragment merges forward')
+  assert.deepEqual(splitSentences('好。这是一句完整的话。'), ['好。', '这是一句完整的话。'], 'the old app does not merge short sentences')
+  assert.deepEqual(splitSentences('价格是3.14元。下一句。'), ['价格是3.14元。', '下一句。'], 'a decimal is not a boundary')
+  assert.deepEqual(splitSentences('访问example.com。下一句。'), ['访问example.com。', '下一句。'], 'a host name is not a boundary')
+  assert.deepEqual(splitSentences('他说“你好。”然后走了。'), ['他说“你好。”', '然后走了。'], 'a closing quote belongs to the sentence')
+  assert.deepEqual(splitSentences('第一句……第二句。'), ['第一句……第二句。'], 'ellipsis is absorbed, never a boundary')
   assert.deepEqual(splitSentences('   '), [])
   assert.deepEqual(splitSentences('没有标点的一句话'), ['没有标点的一句话'])
+  const long = '甲，'.repeat(300) + '结束。'
+  assert.ok(splitSentences(long).every(part => Array.from(part).length <= 500), 'a 500-code-point cap')
 })
 
 test('boundaries come from sample counts, so they are exact', async () => {
@@ -43,7 +48,7 @@ test('a voice, speed or endpoint change invalidates every sentence', async () =>
   await assembleSentences({ text: '第一句。', profile, speed: 100, cache, synthesizeSentence: synth() })
   for (const changed of [
     { profile: { ...profile, voice: 'BV002' }, speed: 100 },
-    { profile: { ...profile, revision: 2 }, speed: 100 },
+    { profile: { ...profile, connection_options: { ...profile.connection_options, ttsResourceId: 'r2' } }, speed: 100 },
     { profile: { ...profile, connection_options: { endpoint: 'https://tts2' } }, speed: 100 },
     { profile, speed: 90 },
   ]) {
@@ -69,4 +74,9 @@ test('an aborted assembly stops before synthesising the rest', async () => {
   const fn = async text => { controller.abort(); return { pcm: pcmOf(40) } }
   await assert.rejects(() => assembleSentences({ text: '第一句。第二句。第三句。', profile, speed: 100,
     cache: createSentenceAudioCache(), synthesizeSentence: fn, signal: controller.signal }))
+})
+
+test('the key uses the old app seven voice fields', () => {
+  assert.deepEqual(Object.keys(voiceKeyFields(profile, 100)),
+    ['voiceType', 'resourceId', 'cluster', 'speedRatio', 'volumeRatio', 'sampleRate', 'url'])
 })
