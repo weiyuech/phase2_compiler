@@ -3,7 +3,7 @@ import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { parseBuffer } from 'music-metadata'
 import { synthesizePreview } from './preview-tts.js'
 import { createPreparedAudioCache, preparedAudioKey } from './runtime/prepared-audio-cache.js'
-import { assembleSentences, createSentenceAudioCache } from './runtime/sentence-audio.js'
+import { assembleSentences, createSentenceAudioCache, slicePcmBySentences } from './runtime/sentence-audio.js'
 import { decodeLegacyMp3 } from './runtime/legacy-audio.js'
 import { completePrompt, rewritePoint } from './rewriter.js'
 import { readDelivery } from './delivery-config.js'
@@ -347,6 +347,9 @@ export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch
           await verify()
           return { pcm: assembled.pcm, durationMs: assembled.durationMs,
             sentenceEndMs: Object.freeze([...assembled.sentenceEndMs]), route: 'tts',
+            // One audio unit per sentence: arbitration happens between them,
+            // never by cutting a sentence in the middle.
+            units: slicePcmBySentences(assembled.pcm, assembled.sentenceEndMs),
             mediaAccess: { head: false, get: false }, sentences: assembled.sentences }
         }
         // Provider SESSION_FINISHED must settle before any URL is created. Never

@@ -96,6 +96,22 @@ export function createSentenceAudioCache({ maxBytes = 128 * 1024 * 1024 } = {}) 
   return { acquire, insert, stats: () => ({ ...stats, entries: entries.size, bytes, maxBytes }), clear: () => { entries.clear(); bytes = 0 } }
 }
 
+/** Split an assembled buffer back into one unit per sentence. Boundaries are
+ * already in milliseconds at 16 kHz mono s16, so the cut is sample-exact. */
+export function slicePcmBySentences(pcm, sentenceEndMs) {
+  if (!Buffer.isBuffer(pcm) || !Array.isArray(sentenceEndMs) || !sentenceEndMs.length) return null
+  const units = []
+  let start = 0
+  for (const endMs of sentenceEndMs) {
+    const stop = Math.min(pcm.length, Math.round(endMs * BYTES_PER_MS))
+    if (stop <= start) continue
+    units.push(pcm.subarray(start, stop))
+    start = stop
+  }
+  if (start < pcm.length) units.push(pcm.subarray(start))
+  return units.length ? units : null
+}
+
 /** Assemble one delivery buffer from sentence units.
  *
  * `synthesizeSentence(text)` resolves `{ pcm }` — already decoded, 16 kHz mono

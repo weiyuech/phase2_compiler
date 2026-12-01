@@ -4,6 +4,7 @@ import { isIP } from 'node:net'
 import { WebSocket, WebSocketServer } from 'ws'
 import { LegacyProtocolTracker, validateLegacyCommand, validateLegacyEvent } from './legacy-protocol.js'
 import { decodeLegacyMp3, downloadLegacyAudio, legacyPcmFrameBytes, legacyPcmMessage } from './legacy-audio.js'
+import { createSpeechArbiter } from './speech-arbiter.js'
 
 const DEVICE = /^[0-9A-F]{12}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -81,6 +82,8 @@ export async function createDirectLegacyRuntime(app, {
   now = () => Date.now(),
 } = {}) {
   if (!prepareAudio) throw new Error('prepareAudio is required for direct legacy playback')
+  // One speaker lease for every source in this runtime, shared across rooms.
+  const arbiter = createSpeechArbiter()
   const readConfig = async () => {
     if (loadConfig) {
       const rows = await loadConfig()
@@ -443,12 +446,37 @@ export async function createDirectLegacyRuntime(app, {
     return entryFor(context)?.config?.deviceId || null
   }
 
+  /** Play one sentence per lease. Before each sentence the job acquires the
+   * speaker; after it, the boundary re-arbitrates. A barrage reply can take the
+   * next sentence, but never cuts the one in flight. This is the old app model. */
+  async function playSentences(entry, { units, source, playback, signal, isCurrent }) {
+    const role = source === 'barrage' ? 'barrage' : source === 'transit' ? 'transit' : 'cruise'
+    const job = arbiter.createJob({ role, kind: 'tts', signal })
+    try {
+      for (let index = 0; index < units.length; index++) {
+        const granted = await job.acquire()
+        if (!granted || signal.aborted || entry.socket !== playback.socket) return 'abandoned'
+        const status = await streamFrames(entry, units[index], { source, playback, signal, isCurrent })
+        if (status !== 'completed') return status
+        // The cursor has already advanced; a ready higher-priority reply joins
+        // this same arbitration pass.
+        job.boundary(index < units.length - 1)
+      }
+      return 'completed'
+    } finally {
+      job.finish()
+    }
+  }
+
   async function play(context) {
     const entry = entryFor(context)
     if (!entry || !entry.socket || entry.socket.readyState !== 1 || !entry.sessionId) {
       return { generation: randomUUID(), streamId: `stream_${randomUUID()}`, status: 'abandoned' }
     }
-    const source = context.source === 'transit' ? 'transit' : 'tour'
+    // Keep barrage as its own source: the arbiter needs it to win at a
+    // sentence boundary. Collapsing it to tour would make a reply a peer of
+    // the narration it is meant to interrupt.
+    const source = ['transit', 'barrage', 'stationary', 'point'].includes(context.source) ? context.source : 'tour'
     const generation = randomUUID()
     const streamId = `stream_${randomUUID()}`
     const controller = new AbortController()
@@ -502,13 +530,22 @@ export async function createDirectLegacyRuntime(app, {
             return finish('failed')
           }
         }
-        const mp3 = await downloadLegacyAudio(prepared.deviceUrl || prepared.url, { fetchImpl, signal: controller.signal })
-        const pcm = await decodeLegacyMp3(mp3, { spawnImpl, ffmpegPath, signal: controller.signal })
-        if (controller.signal.aborted || !entry.socket || entry.socket !== playback.socket) return finish('abandoned')
-        finish(await streamFrames(entry, pcm, {
-          boundaries: context.boundaries, source, playback, signal: controller.signal,
-          isPreemptRequested: context.isPreemptRequested, isCurrent: context.isCurrent,
-        }))
+        let status
+        if (Array.isArray(prepared.units) && prepared.units.length) {
+          status = await playSentences(entry, { units: prepared.units, source, playback,
+            signal: controller.signal, isCurrent: context.isCurrent })
+        } else {
+          const pcm = prepared.pcm
+            ? Buffer.from(prepared.pcm)
+            : await decodeLegacyMp3(await downloadLegacyAudio(prepared.deviceUrl || prepared.url,
+              { fetchImpl, signal: controller.signal }), { spawnImpl, ffmpegPath, signal: controller.signal })
+          if (controller.signal.aborted || !entry.socket || entry.socket !== playback.socket) return finish('abandoned')
+          status = await streamFrames(entry, pcm, {
+            boundaries: context.boundaries, source, playback, signal: controller.signal,
+            isPreemptRequested: context.isPreemptRequested, isCurrent: context.isCurrent,
+          })
+        }
+        finish(status)
       } catch {
         finish('failed')
       }
@@ -542,5 +579,5 @@ export async function createDirectLegacyRuntime(app, {
   }
 
   await sync()
-  return { legacyStatus, connectionStatus, waitForConnection, legacyCommand, hasLink, linkDeviceId, play, playPreparedUrl, prefetch, stop, sync, close, entries }
+  return { legacyStatus, connectionStatus, waitForConnection, legacyCommand, hasLink, linkDeviceId, play, playPreparedUrl, prefetch, stop, sync, close, entries, arbiter }
 }

@@ -290,3 +290,43 @@ test('assembled PCM reaches the robot without a download or a decoder', async ()
     await robot.stop()
   }
 })
+
+test('a barrage reply takes a sentence boundary and never cuts the sentence in flight', async () => {
+  const robot = createFakeRobot()
+  await robot.start()
+  const sentenceBytes = 10 * 32
+  const narration = [Buffer.alloc(sentenceBytes, 1), Buffer.alloc(sentenceBytes, 2), Buffer.alloc(sentenceBytes, 3)]
+  const reply = [Buffer.alloc(2 * 32, 9)]
+  const advances = []
+  const runtime = await createDirectLegacyRuntime({
+    legacyTourRuntime: { handlePlaybackAdvance: input => advances.push(input) },
+  }, {
+    config: [{ tenantId: TENANT, roomId: ROOM, deviceId: DEVICE, url: robot.url }],
+    prepareAudio: async ({ source }) => ({ units: source === 'barrage' ? reply : narration,
+      durationMs: 600, route: 'tts' }),
+    reconnectMs: 100000,
+  })
+  try {
+    assert.ok(await robot.waitFor(() => runtime.connectionStatus(context).heartbeatFresh), 'heartbeat arrived')
+    await runtime.play({ ...context, source: 'tour', text: '第一句。第二句。第三句。' })
+    // Prepare the reply while the first sentence is still in flight, so it
+    // must wait for a boundary rather than cutting that sentence.
+    await runtime.play({ ...context, source: 'barrage', text: '回复' })
+    const deadline = Date.now() + 6000
+    while (Date.now() < deadline && advances.length < 2) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.ok(advances.length >= 2, 'both playbacks reported completion')
+    assert.ok(advances.some(item => item.source === 'barrage'), 'the reply played as barrage')
+    assert.ok(advances.some(item => item.source === 'tour'), 'the narration finished after the reply')
+    const barrageAt = advances.findIndex(item => item.source === 'barrage')
+    const tourAt = advances.findIndex(item => item.source === 'tour')
+    assert.ok(barrageAt >= 0 && tourAt >= 0, 'both sources reported')
+    assert.ok(barrageAt < tourAt, 'the reply finished before the narration, i.e. it took a boundary')
+    const expected = narration.reduce((sum, part) => sum + part.length, 0) + reply[0].length
+    assert.equal(robot.state.pcmBytes, expected, 'every sentence was delivered in full, none cut')
+  } finally {
+    await runtime.close()
+    await robot.stop()
+  }
+})
