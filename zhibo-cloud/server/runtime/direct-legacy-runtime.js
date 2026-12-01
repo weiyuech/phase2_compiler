@@ -413,6 +413,24 @@ export async function createDirectLegacyRuntime(app, {
     return { status: 'dispatched', generation, streamId }
   }
 
+  /** Prepare a segment without playing it, so the next one starts without a
+   * provider round-trip. Every sentence lands in the cache; the assembled buffer
+   * is thrown away. A failed prefetch costs time, never correctness. */
+  async function prefetch(context) {
+    if (!prepareAudio) return { prepared: false }
+    try {
+      await prepareAudio({
+        tenantId: context.tenantId, roomId: context.roomId, deviceId: context.deviceId,
+        pointId: context.pointId, source: context.source, text: context.text || '',
+        playbackMode: context.playbackMode || 'repeat-one', pcm: true,
+        signal: context.signal, isCurrent: () => !context.signal?.aborted,
+      })
+      return { prepared: true }
+    } catch {
+      return { prepared: false }
+    }
+  }
+
   /** True when this room is configured to drive an old robot over its own WS. */
   function hasLink(context) {
     const entry = entryFor(context)
@@ -524,5 +542,5 @@ export async function createDirectLegacyRuntime(app, {
   }
 
   await sync()
-  return { legacyStatus, connectionStatus, waitForConnection, legacyCommand, hasLink, linkDeviceId, play, playPreparedUrl, stop, sync, close, entries }
+  return { legacyStatus, connectionStatus, waitForConnection, legacyCommand, hasLink, linkDeviceId, play, playPreparedUrl, prefetch, stop, sync, close, entries }
 }

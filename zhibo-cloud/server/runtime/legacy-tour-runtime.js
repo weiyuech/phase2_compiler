@@ -312,10 +312,26 @@ export function createLegacyTourRuntime(app, {
       playback.streamId = result?.streamId ?? null
       if (!result || ['failed', 'unknown', 'abandoned'].includes(result.status)) {
         await failRunner(runner, result?.status === 'failed' ? 'failed' : 'unknown', 'TOUR_PLAYBACK_FAILED')
+        return
       }
+      // This point is playing, so the next one can be prepared now: by the time
+      // the robot arrives, every sentence of it is already in the cache.
+      if (source === 'tour') prefetchNextPoint(runner)
     } catch {
       if (current(runner) && runner.playback?.token === token) await failRunner(runner, 'unknown', 'TOUR_PLAYBACK_FAILED')
     }
+  }
+
+  /** Warm the next point while this one speaks. A point played from an uploaded
+   * file has nothing to synthesise, and the last point of a route has no next. */
+  function prefetchNextPoint(runner) {
+    const points = runner.points || []
+    const next = points[runner.index + 1]
+    if (!next || next.play_mode === 'mp3' || !String(next.body || '').trim()) return
+    void Promise.resolve(runtime()?.prefetch?.({
+      tenantId: runner.tenantId, roomId: runner.roomId, deviceId: runner.deviceId,
+      pointId: next.id, source: 'tour', text: next.body, playbackMode: 'repeat-one',
+    })).catch(() => {})
   }
 
   async function arrive(runner) {

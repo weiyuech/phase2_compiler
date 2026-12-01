@@ -11,8 +11,8 @@ async function waitFor(predicate, message = 'condition') {
   assert.fail(`Timed out waiting for ${message}`)
 }
 
-async function setup(t, { playMode = 'tts', transitMinMs = 20, arrivalTimeoutMs } = {}) {
-  const calls = { commands: [], plays: [], stops: [] }
+async function setup(t, { playMode = 'tts', transitMinMs = 20, arrivalTimeoutMs, extraPoints = 0 } = {}) {
+  const calls = { commands: [], plays: [], stops: [], prefetches: [] }
   let online = true
   const robotRuntime = {
     legacyStatus: () => ({ online, sessionId: online ? 'session-1' : null }),
@@ -28,6 +28,7 @@ async function setup(t, { playMode = 'tts', transitMinMs = 20, arrivalTimeoutMs 
       return result
     },
     async stop(input) { calls.stops.push(input); return { status: 'stopped' } },
+    async prefetch(input) { calls.prefetches.push(input); return { prepared: true } },
   }
   const proxy = {}
   let runtime
@@ -53,8 +54,19 @@ async function setup(t, { playMode = 'tts', transitMinMs = 20, arrivalTimeoutMs 
   assert.equal(created.statusCode, 201, created.body)
   const pointId = created.json().point.id
   assert.equal((await x.request(x.admin, 'POST', managed + `/points/${pointId}/verify`, { verified: true })).statusCode, 200)
+  const pointIds = [pointId]
+  for (let index = 0; index < extraPoints; index++) {
+    const extra = await x.request(x.admin, 'POST', managed + '/points', {
+      robotId: robot.id, mapName: 'map-a', pathName: 'path-a', goalId: String(index + 2), goalObject: '',
+      name: `Point ${index + 2}`, body: `Point ${index + 2} narration`, playMode: 'tts',
+    })
+    assert.equal(extra.statusCode, 201, extra.body)
+    const extraId = extra.json().point.id
+    assert.equal((await x.request(x.admin, 'POST', managed + `/points/${extraId}/verify`, { verified: true })).statusCode, 200)
+    pointIds.push(extraId)
+  }
   const route = await x.request(x.a, 'POST', x.own(roomId) + '/routes', {
-    robotId: robot.id, name: 'Tour A', pointIds: [pointId],
+    robotId: robot.id, name: 'Tour A', pointIds,
   })
   const routeId = route.json().route.id
   assert.equal((await x.request(x.a, 'POST', x.own(roomId) + `/routes/${routeId}/publish`, { version: 0 })).statusCode, 200)
@@ -71,7 +83,7 @@ async function setup(t, { playMode = 'tts', transitMinMs = 20, arrivalTimeoutMs 
   }
   const run = async () => (await x.database.withTenant(x.a.tenantId, tx => tx.query(
     'SELECT * FROM legacy_tour_runs WHERE tenant_id=$1 ORDER BY started_at DESC,id DESC LIMIT 1', [x.a.tenantId]))).rows[0]
-  return { x, runtime, calls, roomId, deviceId, robot, pointId, routeId, control, event, ready, commandEvent, run,
+  return { x, runtime, calls, roomId, deviceId, robot, pointId, pointIds, routeId, control, event, ready, commandEvent, run,
     setOnline: value => { online = value } }
 }
 
@@ -348,4 +360,22 @@ test('stopping a held run records stopped rather than completed', async t => {
   assert.equal(result.status, 'stopped')
   await waitFor(async () => (await s.run()).state === 'stopped', 'stopped row')
   assert.equal((await s.run()).completion_basis, null, 'a stop is not a completion')
+})
+
+test('the next point is prepared while the current one speaks', async t => {
+  const s = await setup(t, { extraPoints: 1 })
+  await arriveAndSpeak(s)
+  await waitFor(() => s.calls.prefetches.length > 0, 'prefetch of the next point')
+  const prefetch = s.calls.prefetches[0]
+  assert.equal(prefetch.pointId, s.pointIds[1], 'the point that comes next, not the one playing')
+  assert.equal(prefetch.source, 'tour')
+  assert.equal(prefetch.text, 'Point 2 narration')
+  assert.equal(s.calls.prefetches.length, 1, 'one prefetch per point spoken')
+})
+
+test('the last point of a route prefetches nothing', async t => {
+  const s = await setup(t)
+  await arriveAndSpeak(s)
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(s.calls.prefetches.length, 0, 'there is no next point')
 })
