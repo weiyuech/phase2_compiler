@@ -2,3 +2,7 @@ node_modules/
 .local/
 dist/
 *.log
+# Baked into the image at build time, never edited in git
+models/
+# Historical run logs
+output/
