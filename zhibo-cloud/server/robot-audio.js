@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeE
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { parseBuffer } from 'music-metadata'
 import { synthesizePreview } from './preview-tts.js'
+import { createPreparedAudioCache, preparedAudioKey } from './runtime/prepared-audio-cache.js'
 import { completePrompt, rewritePoint } from './rewriter.js'
 import { readDelivery } from './delivery-config.js'
 import { getSetService } from './profiles.js'
@@ -97,7 +98,10 @@ const decision = text => {
  * Complete immutable files live in this process only: route requests to the same
  * process, or replace this store with shared storage before horizontal scaling.
  */
+// One cache per preparer, which is one per application instance: it removes the
+// provider round-trip between two segments and nothing else.
 export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch, synthesize = synthesizePreview,
+  preparedCache = createPreparedAudioCache(),
   now = Date.now, production = process.env.NODE_ENV === 'production' } = {}) {
   const parsed = new URL(origin)
   if (parsed.origin !== origin || (parsed.protocol !== 'https:' && (production
@@ -287,6 +291,7 @@ export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch
         try { await verify() } catch { controller.abort() } finally { verifying = false }
       }, 800); monitor.unref()
       let bytes, archive, synthesisSentenceEnds, nextPlan = null, cuePunctuation = 0, spoken = ''
+      let cacheKey = null, cached = null, metadata = null
       if (source === 'stationary' && ((stationaryPlan && stationaryPlan.fingerprint !== initial)
         || (configurationFingerprint && configurationFingerprint !== initial))) throw aborted()
       const savedRound = source === 'stationary' && stationaryPlan && !data.asset
@@ -323,13 +328,26 @@ export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch
         }
         // Provider SESSION_FINISHED must settle before any URL is created. Never
         // concatenate partial MP3s, stream PCM over WS, or play audio in a browser.
-        const audio = await synthesize({ profile: data.profile, secrets: data.secrets, text: spoken, speechRate,
-          sampleRate: 16000, streamingTimeout: source === 'stationary', signal: controller.signal })
-        if (audio?.mime !== 'audio/mpeg') throw invalid()
-        bytes = audio.bytes
-        synthesisSentenceEnds = audio.sentenceEndMs
+        // A segment already synthesised with this exact voice, speed and text is
+        // reused whole — audio, measured duration and final cue list — so the next
+        // tour point or transit loop starts without a provider round-trip and
+        // without re-measuring silence.
+        cacheKey = preparedAudioKey({ text: spoken, profile: data.profile, speed: speechRate, source })
+        cached = preparedCache?.acquire(cacheKey) ?? null
+        if (cached) {
+          bytes = cached.bytes
+          metadata = cached.metadata
+          synthesisSentenceEnds = cached.sentenceEndMs
+          cached.release()
+        } else {
+          const audio = await synthesize({ profile: data.profile, secrets: data.secrets, text: spoken, speechRate,
+            sampleRate: 16000, streamingTimeout: source === 'stationary', signal: controller.signal })
+          if (audio?.mime !== 'audio/mpeg') throw invalid()
+          bytes = audio.bytes
+          synthesisSentenceEnds = audio.sentenceEndMs
+        }
       }
-      const metadata = await validateRobotMp3(bytes, { signal: controller.signal })
+      metadata ??= await validateRobotMp3(bytes, { signal: controller.signal })
       // One line per round, so a change in pace is a number instead of a memory.
       // It records the text length only, never the text itself.
       if (!data.asset) console.info(JSON.stringify({ event: 'tts_round', timestamp: new Date().toISOString(),
@@ -346,8 +364,10 @@ export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch
         ? data.asset.sentence_end_ms
         : savedRound
           ? savedBinding?.digest === digest ? savedBinding.sentenceEndMs : undefined
-          : await snapCuesToSilence(bytes, synthesisSentenceEnds, { signal: controller.signal,
-            durationMs: metadata.durationMs })
+          : cached
+            ? cached.sentenceEndMs
+            : await snapCuesToSilence(bytes, synthesisSentenceEnds, { signal: controller.signal,
+              durationMs: metadata.durationMs })
       const sentenceEndMs = Object.freeze(validatedSentenceEnds(providerCues, metadata.durationMs))
       // Provider cues can silently vanish (cache hit, TN text mismatch, missing
       // punctuation). Record the loss without the text, so the field data says
@@ -358,6 +378,9 @@ export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch
       }
       if (nextPlan) nextPlan = { ...nextPlan,
         [sentenceCueBinding]: Object.freeze({ digest, sentenceEndMs }) }
+      // Store only what a later play can reuse verbatim: the audio, the measured
+      // metadata, and the cue list already snapped to silence.
+      if (cacheKey && !cached) preparedCache?.insert(cacheKey, { bytes, metadata, sentenceEndMs })?.release()
       await verify()
       if (nextPlan && !archive) {
         try {

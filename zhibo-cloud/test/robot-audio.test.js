@@ -333,7 +333,9 @@ test('prepared sentence cues are immutable validated timestamps for one complete
   const { durationMs } = await validateRobotMp3(validMp3)
   let cues
   const requests = []
-  const x = await setup(t, { synthesize: async ({ text }) => {
+  // This test varies the provider's cue output while keeping the text identical;
+  // caching would serve the first cue list back, so it runs without one.
+  const x = await setup(t, { preparedCache: null, synthesize: async ({ text }) => {
     requests.push(text)
     return { mime: 'audio/mpeg', bytes: validMp3, sentenceEndMs: cues }
   } })
@@ -411,7 +413,9 @@ test('one TTS request contains the whole rewrite with barrage off or on, includi
   assert.equal(second.stationaryPlan.text, script)
   assert.equal((await x.call(x.alice, 'POST', base + '/barrage/stop', {})).statusCode, 200)
   await x.prepareAudio({ ...scope, iteration: 3 })
-  assert.deepEqual(requests, [script, script, script])
+  // The same text with the same voice is synthesised once and reused, so three
+  // rounds cost one provider request instead of three.
+  assert.deepEqual(requests, [script])
 })
 
 test('stationary TTS archives one downloadable MP3 per rewrite in the active group and reuses it on URL refresh', async t => {
@@ -420,6 +424,8 @@ test('stationary TTS archives one downloadable MP3 per rewrite in the active gro
   const scripts = ['第一句。\n第二句。\n\n第三句请大家往这边看。', '下一轮换个角度。\n请大家看看背面的纹样。']
   let rewrites = 0
   const x = await setup(t, {
+    // Each rewrite must reach the provider; caching would answer the second one.
+    preparedCache: null,
     fetchImpl: async () => Response.json({ choices: [{ message: { content: scripts[Math.min(rewrites++, 1)] } }] }),
     synthesize: async ({ text }) => { synthesized.push(text); return { mime: 'audio/mpeg', bytes } },
   })

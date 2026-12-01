@@ -119,7 +119,22 @@ sentenceCacheKey(text, client) = sha256({ text, voice:[
 
 ---
 
-## 5. 下一步
+## 5. 已完成（2026-12-01）
+
+`server/runtime/prepared-audio-cache.js` + 接进 `server/robot-audio.js`：
+
+- 键 = `sha256(文本 + 来源 + 语速 + 音色快照[revision, voice, connection_options])`。
+  音色/接入点/语速任一变化即失效，和老的 `sentenceCacheKey` 同一原则。
+- 容量按字节（64 MiB），LRU，`refs` 保护正在播的条目，超预算的条目直接拒绝而不是清空缓存。
+- 缓存的是**最终产物**：音频 + 实测元数据 + 已对齐静音的边界，命中时连静音测量都省掉。
+- 每个 preparer 一个实例（等于每个应用一个），所以测试互不干扰，也能显式关闭。
+- 覆盖所有非素材来源：定点、巡游点位、过渡、弹幕。
+
+验证：`test/prepared-audio-cache.test.js` 4 项；`robot-audio.test.js` 里"三轮同一文本只请求一次供应商"。
+
+**仍未做**：句级粒度、预取下一段。对不重复的内容（巡游按顺序走点位），缓存帮不上，空隙仍在预取那一步。
+
+## 6. 下一步
 
 按第一 → 第二 → 第三做，每步单独可验证：
 
