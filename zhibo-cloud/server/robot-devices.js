@@ -15,9 +15,6 @@ import { nextShortcutRecording, readShortcutRecordings, readShortcutSchedule } f
 import { readStationaryBoardPoints } from './stationary-board-points.js'
 import { SPEECH_SPEED_DEFAULT, validSpeechSpeed } from './speech-speed.js'
 
-// A barrage reply is only useful while the comment is still on screen.
-const BARRAGE_REPLY_TTL_MS = 90 * 1000
-
 function nextRound(loop) {
   if (!loop.loop) return null
   const previous = loop.plan?.text ?? loop.plan?.sentences.join('') ?? ''
@@ -644,13 +641,6 @@ export async function registerRobotDevices(app, { inventory = [], production = f
     let context = queue?.[0]
     while (context) {
       if (context.input.tenantId !== identity.tenantId || (identity.roomId && identity.roomId !== context.input.roomId)) return false
-      // Speaking a reply the audience stopped waiting for is worse than silence.
-      if (context.audioAt && Date.now() - context.audioAt > BARRAGE_REPLY_TTL_MS) {
-        context.controller.abort()
-        removeBarrage(identity.deviceId, context)
-        context = queue[0]
-        continue
-      }
       if (context.isCurrent() && !(context.audio?.expiresAt <= Date.now() + 1000)) break
       context.controller.abort()
       removeBarrage(identity.deviceId, context)
@@ -720,9 +710,6 @@ export async function registerRobotDevices(app, { inventory = [], production = f
         await serial(tenantId, () => {
           if (!context.isCurrent() || audio.expiresAt <= Date.now() + 1000) { abort(); return }
           context.audio = audio
-          // The clock starts when the reply is ready, not when it was requested:
-          // synthesis time is not the audience's time.
-          context.audioAt = Date.now()
           // Production clips acquire their media URL only on dispatch. Honor
           // finite leases for providers that publish a URL during preparation.
           if (Number.isFinite(audio.expiresAt)) {

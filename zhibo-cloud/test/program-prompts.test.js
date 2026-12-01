@@ -33,30 +33,21 @@ test('programs isolate accounts and rooms, persist both modes without points, re
  assert.equal((await req(b,'GET',`/api/v1/rooms/${br.id}/program`)).json().program.mode,'point')
  assert.deepEqual((await db.withTenant(b.tenantId,tx=>tx.query('SELECT * FROM room_programs WHERE room_id=$1',[ar.id]))).rows,[])
 })
-test('barrage playback preference defaults to sequential, persists per room, validates revisions and audits customer/admin saves',async t=>{
- const {db,req,a,b,admin,ar,br,room}=await setup(t)
+test('barrage playback preference is fixed at sequential and the option is gone',async t=>{
+ const {req,a,b,admin,ar,br,room}=await setup(t)
  const p=`/api/v1/rooms/${ar.id}/program`,managed=`/api/v1/admin/customers/${a.tenantId}/sets/${ar.id}/program`
  const initial=(await req(a,'GET',p)).json().program
  assert.equal(initial.barragePlaybackMode,'sequential')
- for(const value of ['priority','',null,true])assert.equal((await req(a,'PUT',p,{revision:initial.revision,barragePlaybackMode:value})).statusCode,400)
- assert.equal((await req(b,'PUT',p,{revision:initial.revision,barragePlaybackMode:'interrupt'})).statusCode,404)
- const saved=await req(a,'PUT',p,{revision:initial.revision,barragePlaybackMode:'interrupt'})
- assert.equal(saved.statusCode,200,saved.body)
- assert.equal(saved.json().program.barragePlaybackMode,'interrupt')
- assert.equal(saved.json().program.revision,initial.revision+1)
- assert.equal((await req(a,'PUT',p,{revision:initial.revision,barragePlaybackMode:'sequential'})).statusCode,409)
- const legacy=(await req(a,'PUT',p,{revision:saved.json().program.revision,barrageNamed:false})).json().program
- assert.equal(legacy.barragePlaybackMode,'interrupt','older clients omitting the field preserve the preference')
- assert.equal((await req(admin,'GET',managed)).json().program.barragePlaybackMode,'interrupt')
- const reset=await req(admin,'PUT',managed,{revision:legacy.revision,barragePlaybackMode:'sequential'})
- assert.equal(reset.statusCode,200,reset.body)
- assert.equal((await req(a,'GET',p)).json().program.barragePlaybackMode,'sequential')
+ for(const value of ['priority','',null,true,'interrupt','sequential']){
+   assert.equal((await req(a,'PUT',p,{revision:initial.revision,barragePlaybackMode:value})).statusCode,400)
+ }
+ assert.equal((await req(admin,'PUT',managed,{revision:initial.revision,barragePlaybackMode:'interrupt'})).statusCode,400)
+ const after=(await req(a,'GET',p)).json().program
+ assert.equal(after.barragePlaybackMode,'sequential')
+ assert.equal(after.revision,initial.revision,'a rejected save never bumps the revision')
  const otherRoom=await room(a)
  assert.equal((await req(a,'GET',`/api/v1/rooms/${otherRoom.id}/program`)).json().program.barragePlaybackMode,'sequential')
  assert.equal((await req(b,'GET',`/api/v1/rooms/${br.id}/program`)).json().program.barragePlaybackMode,'sequential')
- const audit=(await db.withTenant(a.tenantId,tx=>tx.query("SELECT event_type,revision FROM security_audit_events WHERE target_id=$1 AND event_type IN ('configuration.updated','admin.configuration_updated') ORDER BY revision",[ar.id]))).rows
- assert.deepEqual(audit.map(row=>[row.event_type,Number(row.revision)]),[['configuration.updated',initial.revision+1],['configuration.updated',legacy.revision],['admin.configuration_updated',reset.json().program.revision]])
- assert.deepEqual((await db.withTenant(b.tenantId,tx=>tx.query('SELECT barrage_playback_mode FROM room_programs WHERE room_id=$1',[ar.id]))).rows,[])
 })
 test('customers edit account prompts with BYOK off; admin shares values/revisions and other tenants stay isolated',async t=>{
  const {db,app,req,a,b,admin,ar,path,room}=await setup(t)

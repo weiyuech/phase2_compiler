@@ -583,7 +583,6 @@ test('stationary playback validation and next rounds survive barrage rules and d
   for (const change of [
     { barrageNamed: false },
     { barrageReplyRules: { intervalMinutes: 1, limit: 2, honorAbove: 10, fanAbove: null } },
-    { barragePlaybackMode: 'interrupt' },
     { barrageKnowledge: '只回答展品相关问题。' },
   ]) {
     const { revision } = (await x.call(x.alice, 'GET', base + '/program')).json().program

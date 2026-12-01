@@ -243,23 +243,6 @@ async function saveReplyRules(value) {
 <template>
   <section class="barrage-section" :class="{'feature-active':liveReady,'feature-preparing':live?.status==='connecting'||(liveBusy&&liveAction==='start')}" aria-label="弹幕功能"><div class="barrage-heading"><div><div class="eyebrow">ROOM FEATURE · INDEPENDENT</div><h2>弹幕</h2><p>收听观众弹幕，按本间资料回复。</p></div><button class="feature-toggle" type="button" role="switch" :aria-checked="liveReady" :aria-label="liveReady?'关闭弹幕回复':liveRunning?'取消开启弹幕回复':'开启弹幕回复'" :disabled="liveBusy || busy || (!liveRunning && outputTarget==='browser' && !browserReady)" @click="switchLive"><span class="feature-toggle-label">{{liveSwitchText}}</span><span class="feature-toggle-track" :class="{active:liveReady,pending:live?.status==='connecting'}"><span/></span></button></div>
     <section class="panel barrage-source-card"><div class="panel-head"><span class="panel-kicker">弹幕来源</span><Icon name="live" :size="19" /></div><p class="muted">支持抖音、快手直播间。</p><h3>{{ room?.liveUrl ? '已保存直播间链接' : '尚未设置直播链接' }}</h3><p v-if="room?.liveUrl" class="muted break-all">{{room.liveUrl}}</p><p class="muted">{{ outputTarget==='browser'&&!browserReady?'请先点击“在此设备播放”。':live?.detail || `${liveStatus}。声音从${outputTarget==='browser'?'当前设备':'机器人'}播出。` }}</p><p v-if="live?.lastPlaybackStatus==='failed'" class="helper" role="status">刚才一条弹幕未能播出，仍在收听新弹幕。</p><p v-if="silenceText" class="helper" role="status">{{ silenceText }}</p><p v-if="activityText" class="helper" role="status">{{ activityText }}</p><p class="helper">只回复开启之后的新弹幕；页面打开时已经显示的旧弹幕不会补播。</p><p v-if="liveError" class="form-error" role="alert">{{ liveError }}</p><div class="barrage-live-actions"><button v-if="!tenantId||allowRoomEdit" class="text-button" :disabled="liveRunning" @click="emit('edit-room')">{{ room?.liveUrl ? '修改链接' : '添加链接' }} <Icon name="arrow" :size="15" /></button><span v-if="liveRunning && outputTarget!=='browser'" class="helper">关闭弹幕回复后可修改</span></div>
-      <div v-if="playbackChoiceAvailable" class="barrage-playback-choice">
-        <fieldset :disabled="playbackDisabled" :aria-busy="Boolean(playbackSaving)">
-          <legend>回复播放</legend>
-          <div class="barrage-playback-segments">
-            <label :class="{selected:playbackMode==='sequential'}">
-              <input type="radio" :name="playbackRadioName" value="sequential" :checked="playbackMode==='sequential'" @change="setPlaybackMode('sequential')" />
-              <span>顺序播放</span>
-            </label>
-            <label :class="{selected:playbackMode==='interrupt',disabled:interruptBlocked}">
-              <input type="radio" :name="playbackRadioName" value="interrupt" :checked="playbackMode==='interrupt'" :disabled="interruptBlocked" @change="setPlaybackMode('interrupt')" />
-              <span>句末插播</span>
-            </label>
-          </div>
-        </fieldset>
-        <p class="helper" role="status">{{ playbackHint }}</p>
-        <p v-if="playbackError" class="form-error" role="alert">{{ playbackError }} <button class="text-button" :disabled="busy || liveBusy || liveRunning" @click="load">重新读取</button></p>
-      </div>
     </section>
 
     <section class="panel barrage-knowledge-card"><div class="panel-head"><span class="panel-kicker">回答资料</span><Icon name="book" :size="18" /></div><h3>上传本间的回答依据</h3><p class="muted">支持 .txt、.docx。资料仅用于本直播间。</p><p v-if="error" class="form-error" role="alert">{{error}} <button class="text-button" :disabled="busy" @click="load">重新读取</button></p><p v-if="notice" class="settings-notice" role="status">{{notice}}</p><p v-if="loading" class="inline-loading">正在读取资料…</p>

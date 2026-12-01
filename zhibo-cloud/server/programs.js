@@ -71,7 +71,7 @@ export async function getProgram(tx,tenantId,roomId,{allGroups=true}={}){
   barrageKnowledgeSource:source,hasLegacyBarrageKnowledge:Boolean(row?.barrage_knowledge?.trim()),
  barrageKnowledgeFile:doc?{id:doc.id,name:doc.name,mime:doc.mime,size:doc.size,textLength:doc.text_length,createdAt:doc.created_at}:null,
  barrageNamed:row?.barrage_named??true,
- barragePlaybackMode:row?.barrage_playback_mode??'sequential',
+ barragePlaybackMode:'sequential',
  barrageReplyRules:{intervalMinutes:row?.barrage_interval_minutes??3,limit:row?.barrage_reply_limit??3,
   honorAbove:row?.barrage_honor_above??null,fanAbove:row?.barrage_fan_above??null},
  // The saved thresholds above are kept, but a platform that never reports levels
@@ -153,7 +153,7 @@ export async function registerPrograms(app){
    })
   })
   app.put(path,{bodyLimit:6*1024*1024},async r=>{
-   object(r.body,['mode','stationaryText','stationaryGroups','activeStationaryGroupId','barrageKnowledge','barrageNamed','barrageReplyRules','barragePlaybackMode','stationarySpeech','tourTransitSpeech','revision','currentPassword'],['revision'])
+   object(r.body,['mode','stationaryText','stationaryGroups','activeStationaryGroupId','barrageKnowledge','barrageNamed','barrageReplyRules','stationarySpeech','tourTransitSpeech','revision','currentPassword'],['revision'])
    const rules=r.body.barrageReplyRules
    if(rules!==undefined){
     const fields=['intervalMinutes','limit','honorAbove','fanAbove']
@@ -167,7 +167,6 @@ export async function registerPrograms(app){
    const tenantId=admin?id(r.params.tenantId):r.auth.tenantId,roomId=id(r.params.roomId),eventType=admin?'admin.configuration_updated':'configuration.updated'
    if(r.body.barrageNamed!==undefined&&typeof r.body.barrageNamed!=='boolean')fail(400,'称呼设置必须为布尔值')
    const named=r.body.barrageNamed===undefined?undefined:r.body.barrageNamed
-   const barragePlaybackMode=r.body.barragePlaybackMode===undefined?undefined:choice(r.body.barragePlaybackMode,['sequential','interrupt'],'弹幕播放方式')
    const stationary=r.body.stationaryText===undefined?undefined:text(r.body.stationaryText,'定点讲解资料',50000,{empty:true})
    const activeGroupId=r.body.activeStationaryGroupId===undefined?undefined:id(r.body.activeStationaryGroupId).toLowerCase()
    const mode=r.body.mode===undefined?undefined:choice(r.body.mode,['point','stationary'],'播报模式')
@@ -185,11 +184,6 @@ export async function registerPrograms(app){
     checkProgramRevision(r.body.revision,before.revision)
     const nextSpeech=stationarySpeech??before.stationarySpeech
     const nextTourTransitSpeech=tourTransitSpeech??before.tourTransitSpeech
-    if((barragePlaybackMode??before.barragePlaybackMode)==='interrupt'&&nextSpeech.route==='mp3'&&nextSpeech.audioAssetIds.length){
-     const blocked=await tx.query(`SELECT a.name FROM audio_assets a WHERE a.tenant_id=$1 AND a.id=ANY($2::uuid[])
-       AND (a.sentence_end_ms IS NULL OR jsonb_array_length(a.sentence_end_ms)=0)`,[tenantId,nextSpeech.audioAssetIds])
-     if(blocked.rows.length)fail(409,`所选定点音频有 ${blocked.rows.length} 首没有可插入位置，无法启用打断式插播：${blocked.rows.map(row=>row.name).slice(0,3).join('、')}`)
-    }
     const groups=r.body.stationaryGroups===undefined?undefined:validateStationaryGroups(r.body.stationaryGroups,before.stationaryGroups.length)
     if(knowledge!==undefined&&before.barrageKnowledgeSource!=='legacy')fail(409,'弹幕资料已改用文件，请通过文件上传入口更新')
     const activeId=activeGroupId??before.activeStationaryGroupId
@@ -201,7 +195,7 @@ export async function registerPrograms(app){
      tour_transit_enabled=EXCLUDED.tour_transit_enabled,tour_transit_text=EXCLUDED.tour_transit_text,
      barrage_knowledge=CASE WHEN $7::boolean THEN EXCLUDED.barrage_knowledge ELSE room_programs.barrage_knowledge END,
      barrage_named=CASE WHEN $9::boolean THEN EXCLUDED.barrage_named ELSE room_programs.barrage_named END,revision=EXCLUDED.revision`,
-     [tenantId,roomId,mode??before.mode,activeText,knowledge??'',before.revision+1,knowledge!==undefined,named??before.barrageNamed,named!==undefined,activeId,barragePlaybackMode??before.barragePlaybackMode,nextTourTransitSpeech.enabled,nextTourTransitSpeech.text])
+     [tenantId,roomId,mode??before.mode,activeText,knowledge??'',before.revision+1,knowledge!==undefined,named??before.barrageNamed,named!==undefined,activeId,'sequential',nextTourTransitSpeech.enabled,nextTourTransitSpeech.text])
     if(rules)await tx.query('UPDATE room_programs SET barrage_interval_minutes=$3,barrage_reply_limit=$4,barrage_honor_above=$5,barrage_fan_above=$6 WHERE tenant_id=$1 AND room_id=$2',
      [tenantId,roomId,rules.intervalMinutes,rules.limit,rules.honorAbove,rules.fanAbove])
     if(stationarySpeech)await saveSpeech(tx,tenantId,roomId,'stationary','speech',stationarySpeech)

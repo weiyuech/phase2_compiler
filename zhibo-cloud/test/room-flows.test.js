@@ -104,11 +104,11 @@ test('an MP3 without measurable pauses is reported as non-insertable and blocks 
   assert.equal(saved.statusCode, 200, saved.body)
   const program = saved.json().program
   assert.deepEqual(program.stationarySpeech.nonInsertable.map(item => item.name), ['flat.mp3'])
-  const blocked = await x.call(x.client, 'PUT', x.base + '/program', { revision: program.revision, barragePlaybackMode: 'interrupt' })
-  assert.equal(blocked.statusCode, 409)
-  assert.match(blocked.body, /没有可插入位置/)
-  const sequential = await x.call(x.client, 'PUT', x.base + '/program', { revision: program.revision, barragePlaybackMode: 'sequential' })
-  assert.equal(sequential.statusCode, 200, sequential.body)
+  // Interruption is gone: the room no longer offers the choice at all.
+  const rejected = await x.call(x.client, 'PUT', x.base + '/program', { revision: program.revision, barragePlaybackMode: 'interrupt' })
+  assert.equal(rejected.statusCode, 400, rejected.body)
+  const unchanged = await x.call(x.client, 'GET', x.base + '/program')
+  assert.equal(unchanged.json().program.barragePlaybackMode, 'sequential')
 })
 
 test('stationary shuffle admits whole rounds and uploads, and historical sentences remain accessible', async t => {

@@ -265,7 +265,7 @@ test('server stop unlocks the board during first preparation and targets an alre
   ws.close(); await once(ws, 'close')
 })
 
-for (const mode of ['sequential', 'interrupt']) test(`capable native robot honors ${mode} preference through real barrage delivery`, async t => {
+for (const mode of ['sequential']) test(`capable native robot honors ${mode} preference through real barrage delivery`, async t => {
   let releaseReply, preparingReply
   const replyGate = new Promise(resolve => { releaseReply = resolve })
   const replyPreparing = new Promise(resolve => { preparingReply = resolve })
@@ -281,7 +281,6 @@ for (const mode of ['sequential', 'interrupt']) test(`capable native robot honor
   const request = (method, suffix, payload) => x.app.inject({ method, url: base + suffix, headers: x.a.headers, payload })
   assert.equal((await request('PUT', '/device', { deviceId })).statusCode, 200)
   const program = (await request('GET', '/program')).json().program
-  assert.equal((await request('PUT', '/program', { revision: program.revision, barragePlaybackMode: mode })).statusCode, 200)
   const ws = await deviceSession(x.app, ['sentence_insert_v1'])
   const commands = []
   ws.on('message', raw => commands.push(JSON.parse(raw)))
@@ -298,7 +297,7 @@ for (const mode of ['sequential', 'interrupt']) test(`capable native robot honor
   await started
   const status = await x.app.robotRuntime.status(scope)
   assert.equal(status.capabilities.sentenceInsertion, true)
-  assert.equal(status.barragePlaybackMode, mode)
+  assert.equal(status.barragePlaybackMode, 'sequential')
   let prepared
   const ready = new Promise(resolve => { prepared = resolve })
   const signal = new AbortController().signal
@@ -359,67 +358,6 @@ for (const mode of ['sequential', 'interrupt']) test(`capable native robot honor
   await once(ws, 'close')
 })
 
-test('native preload failure metadata cannot disable narration or block its next round', async t => {
-  const x = await setup(t, { robotSentenceInsertEnabled: true, prepareAudio: async input => ({
-    url: `https://audio.example/${input.source}.mp3`, durationMs: input.source === 'barrage' ? 1000 : 30000,
-    ...(input.source === 'stationary' ? { sentenceEndMs: [3000, 9000, 15000, 22000, 28000], route: 'tts' } : {}),
-  }) })
-  const scope = { tenantId: x.a.tenantId, roomId: x.room1.id }
-  const base = `/api/v1/rooms/${scope.roomId}`
-  const request = (method, suffix, payload) => x.app.inject({ method, url: base + suffix, headers: x.a.headers, payload })
-  assert.equal((await request('PUT', '/device', { deviceId })).statusCode, 200)
-  const program = (await request('GET', '/program')).json().program
-  assert.equal((await request('PUT', '/program', { revision: program.revision, barragePlaybackMode: 'interrupt' })).statusCode, 200)
-  const ws = await deviceSession(x.app, ['sentence_insert_v1'])
-  const commands = []
-  ws.on('message', raw => commands.push(JSON.parse(raw)))
-  const waitEvent = predicate => new Promise(resolve => {
-    const unsubscribe = x.app.robotRuntime.subscribe(event => {
-      if (predicate(event)) { unsubscribe(); resolve(event) }
-    })
-  })
-  const mainCommand = waitMessage(ws, message => message.type === 'play_audio')
-  const main = await x.app.robotRuntime.play({ ...scope, source: 'stationary', loop: true })
-  await mainCommand
-  const started = waitEvent(event => event.streamId === main.streamId && event.status === 'playing')
-  ws.send(JSON.stringify({ type: 'audio_started', stream_id: main.streamId }))
-  await started
-  for (const fields of [{ error_code: -99, error_msg: 'secret device diagnostic' }, {},
-    { error_code: 'secret-code', error_msg: { secret: 'device diagnostic' } }]) {
-    const insertCommand = waitMessage(ws, message => message.type === 'insert_audio')
-    const delivery = playBarrageReply(x.app.robotRuntime, { ...scope, source: 'barrage', text: '准备失败的回复',
-      signal: new AbortController().signal })
-    const insertion = await insertCommand
-    ws.send(JSON.stringify({ type: 'insert_failed', stream_id: insertion.stream_id, ...fields }))
-    const result = await delivery
-    assert.equal(result.status, 'stopped')
-    assert.equal(result.insertionStatus, 'skipped')
-    const status = await x.app.robotRuntime.status(scope)
-    assert.equal(status.stationaryEnabled, true)
-    assert.equal(status.playback.status, 'playing')
-    assert.equal(status.playback.streamId, main.streamId)
-    assert.equal(status.nativeInsertion, null)
-    assert.equal(status.lastStop, null)
-    assert.equal(commands.filter(command => command.type === 'play_audio').length, 1)
-    assert.equal(commands.filter(command => ['stop_audio', 'stop_insert'].includes(command.type)).length, 0)
-  }
-  const nextRound = waitMessage(ws, message => message.type === 'play_audio' && message.stream_id !== main.streamId, 12000)
-  ws.send(JSON.stringify({ type: 'audio_finished', stream_id: main.streamId, reason: 'completed', played_ms: 12000 }))
-  const next = await nextRound
-  const nextStarted = waitEvent(event => event.streamId === next.stream_id && event.status === 'playing')
-  ws.send(JSON.stringify({ type: 'audio_started', stream_id: next.stream_id }))
-  await nextStarted
-  const status = await x.app.robotRuntime.status(scope)
-  assert.equal(status.stationaryEnabled, true)
-  assert.equal(status.playback.streamId, next.stream_id)
-  assert.equal(status.playback.status, 'playing')
-  // A leftover retry of the failed reply may still be dropped when the round
-  // ends; what must never happen is stopping the narration itself.
-  assert.equal(commands.filter(command => command.type === 'stop_audio').length, 0)
-  await x.app.robotRuntime.stop(scope)
-  ws.close()
-  await once(ws, 'close')
-})
 
 test('customer and admin room metadata preserve native preparation and the prefetched next round', async t => {
   let firstEntered, nextEntered, releaseFirst, releaseNext
