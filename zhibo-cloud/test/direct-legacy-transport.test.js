@@ -250,3 +250,43 @@ test('tour playback bills at the stationary rate and settles once', async () => 
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('assembled PCM reaches the robot without a download or a decoder', async () => {
+  const robot = createFakeRobot()
+  await robot.start()
+  let fetched = 0
+  const runtime = await createDirectLegacyRuntime({}, {
+    config: [{ tenantId: TENANT, roomId: ROOM, deviceId: DEVICE, url: robot.url }],
+    prepareAudio: async () => { throw new Error('PCM must not be prepared again') },
+    fetchImpl: async () => { fetched += 1; throw new Error('PCM must not be downloaded') },
+    spawnImpl: () => { throw new Error('PCM must not be decoded') },
+    reconnectMs: 100000,
+  })
+  try {
+    assert.ok(await robot.waitFor(() => runtime.connectionStatus(context).heartbeatFresh), 'heartbeat arrived')
+    // 400 ms of silence at 16 kHz mono s16.
+    const pcm = Buffer.alloc(400 * 32, 1)
+    const finished = []
+    await runtime.playPreparedUrl({ ...context, source: 'stationary', pcm, boundaries: [200, 400],
+      onFinish: status => finished.push(status) })
+    assert.ok(await robot.waitFor(() => finished.length > 0, 10000), 'completed')
+    assert.equal(finished[0], 'completed')
+    assert.equal(fetched, 0, 'nothing was fetched')
+    // The last frame is still in flight when the sender finishes.
+    assert.ok(await robot.waitFor(() => robot.state.pcmBytes >= pcm.length, 5000), 'every frame arrived')
+    assert.equal(robot.state.pcmBytes, pcm.length, 'every byte reached the robot unchanged')
+
+    const cut = []
+    let waiting = false
+    const timer = setTimeout(() => { waiting = true }, 120)
+    await runtime.playPreparedUrl({ ...context, source: 'barrage', pcm, boundaries: [200],
+      isPreemptRequested: () => waiting, onFinish: status => cut.push(status) })
+    assert.ok(await robot.waitFor(() => cut.length > 0, 10000), 'preempted')
+    clearTimeout(timer)
+    assert.equal(cut[0], 'preempted')
+    assert.ok(robot.state.pcmBytes - pcm.length < pcm.length, 'the cut landed before the end')
+  } finally {
+    await runtime.close()
+    await robot.stop()
+  }
+})

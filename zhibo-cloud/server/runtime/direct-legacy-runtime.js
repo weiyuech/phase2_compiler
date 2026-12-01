@@ -395,8 +395,12 @@ export async function createDirectLegacyRuntime(app, {
     }
     void (async () => {
       try {
-        const mp3 = await downloadLegacyAudio(context.url, { fetchImpl, signal: controller.signal })
-        const pcm = await decodeLegacyMp3(mp3, { spawnImpl, ffmpegPath, signal: controller.signal })
+        // A caller that already holds assembled 16 kHz PCM skips both the download
+        // and the decoder: the bytes it passes are exactly what the robot gets.
+        const pcm = context.pcm
+          ? Buffer.from(context.pcm)
+          : await decodeLegacyMp3(await downloadLegacyAudio(context.url,
+            { fetchImpl, signal: controller.signal }), { spawnImpl, ffmpegPath, signal: controller.signal })
         if (controller.signal.aborted || entry.socket !== playback.socket) return finish('abandoned')
         finish(await streamFrames(entry, pcm, {
           boundaries: context.boundaries, source, playback, signal: controller.signal,
