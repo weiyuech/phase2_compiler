@@ -30,11 +30,11 @@ function robotFailure(state, playedMs, error) {
  * Each process must have exclusive ownership of the devices it coordinates.
  */
 export class PlaybackCoordinator {
-  constructor({ gateway, prepareAudio, billing, emit = () => {}, diagnose = () => {}, onAdvance = () => {}, now = monotonicNow,
+  constructor({ gateway, prepareAudio, billing, pcmFor, emit = () => {}, diagnose = () => {}, onAdvance = () => {}, now = monotonicNow,
     maxDevices = 256, maxArchive = 500, dedupMs = 2000, robotSentenceInsertEnabled = false, insertCancelTimeoutMs = 3000,
     minInsertLeadMs, insertDefaultLeadMs = 0 } = {}) {
     if (!gateway?.play || !prepareAudio) throw new TypeError('gateway.play and prepareAudio are required')
-    Object.assign(this, { gateway, prepareAudio, billing, emit, diagnose, onAdvance, now, maxDevices, maxArchive, dedupMs })
+    Object.assign(this, { gateway, prepareAudio, billing, pcmFor, emit, diagnose, onAdvance, now, maxDevices, maxArchive, dedupMs })
     this.devices = new Map()
     this.archive = []
     this.retired = new Map()
@@ -186,11 +186,18 @@ export class PlaybackCoordinator {
     this._emit({ type: 'playback', ...this.snapshot(state) })
     try {
       await this.billing?.assertCanPlay?.({ tenantId })
-      const audio = await this.prepareAudio({ ...input, signal: controller.signal, isCurrent })
+      // The delivery format is a property of the room's transport, not of the
+      // caller: one predicate decides it for every source.
+      const pcm = this.pcmFor ? this.pcmFor(input) === true : undefined
+      const audio = await this.prepareAudio({ ...input, pcm, signal: controller.signal, isCurrent })
       if (!isCurrent()) return abandoned()
-      if (!audio || typeof audio.url !== 'string') throw new Error('AUDIO_NOT_PREPARED')
-      const url = new URL(audio.url)
-      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('INVALID_AUDIO_URL')
+      // A prepared segment is either a URL to fetch or PCM already assembled for
+      // a robot that takes bytes. Both are valid; neither is inspected further.
+      if (!audio || (typeof audio.url !== 'string' && !audio.pcm)) throw new Error('AUDIO_NOT_PREPARED')
+      if (!audio.pcm) {
+        const url = new URL(audio.url)
+        if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('INVALID_AUDIO_URL')
+      }
       // A stream is allocated only for a currently selected, prepared playback.
       state.streamId = `s_${randomUUID()}`
       state.status = 'dispatching'
@@ -214,7 +221,9 @@ export class PlaybackCoordinator {
       await this.gateway.play({ tenantId, roomId, deviceId, signal: controller.signal, isCurrent,
         transport: input.transport, sessionId: input.sessionId, source: state.source, validateForPlayback: audio.validateForPlayback,
         message: { type: 'play_audio', stream_id: state.streamId, point_id: pointId,
-          source: 'url', url: audio.url, codec: 'mp3', sample_rate: 16000, channels: 1, bits: 16,
+          ...(audio.pcm
+            ? { source: 'pcm', pcm: audio.pcm, codec: 'pcm16', sample_rate: 16000, channels: 1, bits: 16 }
+            : { source: 'url', url: audio.url, codec: 'mp3', sample_rate: 16000, channels: 1, bits: 16 }),
           interrupt: true, ...(Number.isSafeInteger(state.allowedDurationMs) ? { max_played_ms: state.allowedDurationMs } : {}), ...(Number.isFinite(audio.durationMs) ? { duration_ms: audio.durationMs } : {}),
           ...(Array.isArray(audio.sentenceEndMs) && (isBrowser(deviceId)
             || this.gateway.supportsSentenceBoundaries?.({ tenantId, roomId, deviceId, sessionId: input.sessionId }))

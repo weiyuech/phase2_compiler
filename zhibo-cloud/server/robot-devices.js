@@ -277,6 +277,7 @@ export async function registerRobotDevices(app, { inventory = [], production = f
   // Until the board reports its own preload time, keep a boundary 3s ahead:
   // measured send -> board processing was ~2.4s on 2026-11-17.
   const coordinator = new PlaybackCoordinator({ billing: app.billing, robotSentenceInsertEnabled,
+    pcmFor: ({ tenantId, roomId }) => app.directLegacyRuntime?.hasLink?.({ tenantId, roomId }) === true,
     insertDefaultLeadMs: 3000, prepareAudio: async input => {
       if (input.preparedAudio) {
         input.preparedContext.guard = input.isCurrent
@@ -322,12 +323,13 @@ export async function registerRobotDevices(app, { inventory = [], production = f
         const legacy = app.directLegacyRuntime
         // Only the dispatch call carries a prepared URL; the earlier enqueue
         // calls for stationary/barrage must fall through untouched.
-        if (input.message?.url && legacy?.hasLink?.({ tenantId: input.tenantId, roomId: input.roomId })
+        if ((input.message?.url || input.message?.pcm) && legacy?.hasLink?.({ tenantId: input.tenantId, roomId: input.roomId })
           && !isBrowser(input.deviceId)) {
           const startedAt = Date.now()
           await legacy.playPreparedUrl({
             tenantId: input.tenantId, roomId: input.roomId, deviceId: input.deviceId,
-            url: input.message.url, streamId: input.message.stream_id,
+            ...(input.message.pcm ? { pcm: input.message.pcm } : { url: input.message.url }),
+            streamId: input.message.stream_id,
             boundaries: input.message.sentence_end_ms, source: input.source,
             signal: input.signal, isCurrent: input.isCurrent,
             onFinish: status => {

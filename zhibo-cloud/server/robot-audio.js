@@ -3,6 +3,8 @@ import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { parseBuffer } from 'music-metadata'
 import { synthesizePreview } from './preview-tts.js'
 import { createPreparedAudioCache, preparedAudioKey } from './runtime/prepared-audio-cache.js'
+import { assembleSentences, createSentenceAudioCache } from './runtime/sentence-audio.js'
+import { decodeLegacyMp3 } from './runtime/legacy-audio.js'
 import { completePrompt, rewritePoint } from './rewriter.js'
 import { readDelivery } from './delivery-config.js'
 import { getSetService } from './profiles.js'
@@ -102,6 +104,7 @@ const decision = text => {
 // provider round-trip between two segments and nothing else.
 export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch, synthesize = synthesizePreview,
   preparedCache = createPreparedAudioCache(),
+  sentenceCache = createSentenceAudioCache(),
   now = Date.now, production = process.env.NODE_ENV === 'production' } = {}) {
   const parsed = new URL(origin)
   if (parsed.origin !== origin || (parsed.protocol !== 'https:' && (production
@@ -187,7 +190,7 @@ export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch
   })
 
   return async function prepareAudio({ tenantId, roomId, pointId, shortcutAssetId, source = 'point', text = '', nickname = '', named = false,
-    previousText = '', iteration = 1, stationaryPlan, configurationFingerprint, playbackMode = 'repeat-one', speculative = false, deferPublication = false, signal, isCurrent } = {}) {
+    previousText = '', iteration = 1, stationaryPlan, configurationFingerprint, playbackMode = 'repeat-one', speculative = false, deferPublication = false, pcm = false, signal, isCurrent } = {}) {
     id(tenantId); id(roomId)
     if ((!Object.hasOwn(kinds, source) && source !== 'shortcut') || typeof text !== 'string' || text.length > 4000
       || typeof nickname !== 'string' || nickname.length > 100 || typeof named !== 'boolean'
@@ -325,6 +328,26 @@ export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch
         cuePunctuation = (spoken.match(/[。！？!?；;…]/gu) || []).length
         if (source === 'stationary') {
           nextPlan = stationaryPlan || { id: randomUUID(), fingerprint: initial, text: spoken, sentences: [spoken] }
+        }
+        // A caller that delivers PCM (the old robot) gets the assembled buffer
+        // instead of an MP3: sentence by sentence, cached, concatenated. An
+        // untouched sentence contributes exactly the bytes it did last time, so
+        // the seam a small edit used to leave is gone.
+        // The caller decides the delivery format; see PlaybackCoordinator.pcmFor.
+        if (pcm === true) {
+          const assembled = await assembleSentences({
+            text: spoken, profile: data.profile, speed: speechRate, cache: sentenceCache, signal: controller.signal,
+            synthesizeSentence: async sentence => {
+              const part = await synthesize({ profile: data.profile, secrets: data.secrets, text: sentence,
+                speechRate, sampleRate: 16000, streamingTimeout: false, signal: controller.signal })
+              if (part?.mime !== 'audio/mpeg') throw invalid()
+              return { pcm: await decodeLegacyMp3(part.bytes, { signal: controller.signal }) }
+            },
+          })
+          await verify()
+          return { pcm: assembled.pcm, durationMs: assembled.durationMs,
+            sentenceEndMs: Object.freeze([...assembled.sentenceEndMs]), route: 'tts',
+            mediaAccess: { head: false, get: false }, sentences: assembled.sentences }
         }
         // Provider SESSION_FINISHED must settle before any URL is created. Never
         // concatenate partial MP3s, stream PCM over WS, or play audio in a browser.

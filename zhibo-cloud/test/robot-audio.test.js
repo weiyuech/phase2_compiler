@@ -687,3 +687,20 @@ test('prepared barrage audio still rejects its own knowledge, naming, mode and s
     await assert.rejects(audio.validateForPlayback(), { message: 'ROBOT_AUDIO_CANCELLED' })
   }
 })
+
+test('a room on an old robot link is prepared as PCM, one synthesis per sentence', async t => {
+  const script = '第一句。第二句！第三句？'
+  const requests = []
+  const x = await setup(t, {
+    fetchImpl: async () => Response.json({ choices: [{ message: { content: script } }] }),
+    synthesize: async ({ text }) => { requests.push(text); return { mime: 'audio/mpeg', bytes: validMp3 } },
+  })
+  const { tenantId, roomId } = await configureStationaryTts(x)
+  const prepared = await x.prepareAudio({ tenantId, roomId, source: 'stationary', pcm: true })
+  assert.equal(prepared.url, undefined, 'a PCM delivery creates no media URL')
+  assert.ok(Buffer.isBuffer(prepared.pcm) && prepared.pcm.length > 0, 'PCM was assembled')
+  assert.equal(prepared.pcm.length % 2, 0, 'the buffer holds whole 16-bit samples')
+  assert.deepEqual(requests, ['第一句。', '第二句！', '第三句？'], 'each sentence is its own request')
+  assert.equal(prepared.sentenceEndMs.length, 3)
+  assert.equal(prepared.route, 'tts')
+})
