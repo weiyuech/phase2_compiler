@@ -1,0 +1,27 @@
+# Apply after compose.yaml, with an explicit unique Compose project name.
+# The existing HTTPS proxy joins only frontend; it cannot reach PostgreSQL.
+services:
+  database:
+    networks: [backend]
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 256
+  migrate:
+    image: ${LIVECAST_IMAGE:?set a versioned application image}
+    networks: [backend]
+    mem_limit: 512m
+    cpus: 1.0
+  web:
+    image: ${LIVECAST_IMAGE:?set a versioned application image}
+    networks:
+      backend: {}
+      frontend:
+        aliases: [miaofei-livecast-web]
+    mem_limit: 1024m
+    cpus: 1.0
+    pids_limit: 512
+    stop_grace_period: 30s
+networks:
+  backend:
+    internal: true
+  frontend: {}

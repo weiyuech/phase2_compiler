@@ -1,0 +1,6 @@
+# Apply after compose.yaml, staging.compose.yaml and barrage-worker.compose.yaml.
+# Old-robot WS URLs are stored in the app database, not in a host file.
+services:
+  web:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
