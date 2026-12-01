@@ -1,0 +1,45 @@
+[
+  {
+    "at": 1794725732.158578,
+    "target": "robot",
+    "sentenceInsertion": true,
+    "stationaryEnabled": true,
+    "nativeInsertion": null,
+    "playback": {
+      "status": "playing",
+      "streamId": "s_b9a9d7e2-2780-4b64-9b42-eb83558bc66f",
+      "source": "stationary",
+      "playedMs": 0,
+      "durationMs": 114876
+    }
+  },
+  {
+    "at": 1794725739.905528,
+    "target": "robot",
+    "sentenceInsertion": true,
+    "stationaryEnabled": true,
+    "nativeInsertion": {
+      "streamId": "ins_72db5ef4-fa0b-46da-a9d5-79c42e2d8957",
+      "mainStreamId": "s_b9a9d7e2-2780-4b64-9b42-eb83558bc66f",
+      "status": "dispatched",
+      "sentenceEndMs": 11391
+    },
+    "playback": {
+      "status": "playing",
+      "streamId": "s_b9a9d7e2-2780-4b64-9b42-eb83558bc66f",
+      "source": "stationary",
+      "playedMs": 0,
+      "durationMs": 114876
+    }
+  },
+  {
+    "at": 1794725778.620808,
+    "target": "robot",
+    "sentenceInsertion": true,
+    "stationaryEnabled": false,
+    "nativeInsertion": null,
+    "playback": {
+      "status": "idle"
+    }
+  }
+]

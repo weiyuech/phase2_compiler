@@ -1,0 +1,159 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { createDirectLegacyRuntime } from '../server/runtime/direct-legacy-runtime.js'
+import { createFakeRobot } from './fake-robot.js'
+
+const run = promisify(execFile)
+const TENANT = '11111111-1111-4111-8111-111111111111'
+const ROOM = '22222222-2222-4222-8222-222222222222'
+const DEVICE = 'AABBCCDDEEFF'
+const context = { tenantId: TENANT, roomId: ROOM, deviceId: DEVICE }
+
+function recorder(events = [], advances = []) {
+  return { legacyTourRuntime: {
+    handleLegacyEvent: input => events.push(input.event),
+    handlePlaybackAdvance: input => advances.push(input),
+    disconnect: () => {},
+  } }
+}
+
+async function runtimeFor(robot, extra = {}) {
+  return createDirectLegacyRuntime(extra.app || {}, {
+    config: [{ tenantId: TENANT, roomId: ROOM, deviceId: DEVICE, url: robot.url }],
+    prepareAudio: async () => { throw new Error('unexpected audio') },
+    reconnectMs: 100000,
+    ...extra,
+  })
+}
+
+test('direct legacy transport drives a real socket end to end', async () => {
+  const robot = createFakeRobot({ arrivalMs: 300 })
+  await robot.start()
+  const events = []
+  const runtime = await runtimeFor(robot, { app: recorder(events) })
+  try {
+    assert.ok(await robot.waitFor(() => runtime.connectionStatus(context).heartbeatFresh), 'heartbeat arrived')
+    const status = runtime.connectionStatus(context)
+    assert.equal(status.online, true)
+    assert.equal(status.battery, 88)
+    assert.equal(status.mapName, 'F1')
+    assert.equal(status.state, 'READY')
+
+    await runtime.legacyCommand({ ...context, message: {
+      command_id: 'cmd-1', action: 'set_goal', map_name: 'F1', path_name: 'P1', goal_id: 3, goal_object: null } })
+
+    assert.ok(await robot.waitFor(() => events.some(event => event.type === 'goal_ack')), 'goal acknowledged')
+    assert.ok(await robot.waitFor(() => events.some(event => event.type === 'arrived')), 'arrival reported')
+    assert.deepEqual(robot.state.commands.at(-1),
+      { set_goal: { path_name: 'P1', goal_id: 3, goal_object: null } })
+    assert.equal(events.filter(event => event.type === 'arrived').length, 1, 'arrival is not duplicated')
+  } finally {
+    await runtime.close()
+    await robot.stop()
+  }
+})
+
+test('direct legacy transport streams 20 ms PCM frames to the robot', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'legacy-audio-'))
+  const file = join(directory, 'tone.mp3')
+  await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+    '-i', 'sine=frequency=440:duration=0.4', '-ar', '16000', '-ac', '1', '-b:a', '32k', '-y', file])
+  const mp3 = await readFile(file)
+  const robot = createFakeRobot()
+  await robot.start()
+  const advances = []
+  const runtime = await createDirectLegacyRuntime(recorder([], advances), {
+    config: [{ tenantId: TENANT, roomId: ROOM, deviceId: DEVICE, url: robot.url }],
+    prepareAudio: async () => ({ url: 'http://audio.test/tone.mp3' }),
+    fetchImpl: async () => new Response(mp3, { headers: { 'content-length': String(mp3.length) } }),
+    reconnectMs: 100000,
+  })
+  try {
+    assert.ok(await robot.waitFor(() => runtime.connectionStatus(context).heartbeatFresh), 'heartbeat arrived')
+    await runtime.play({ ...context, source: 'transit', pointId: 'transit', text: '' })
+    assert.ok(await robot.waitFor(() => advances.some(item => item.status === 'completed'), 10000), 'playback completed')
+
+    const first = robot.state.audioMessages[0]
+    assert.equal(first.audio.type, 'pcm')
+    assert.equal(first.audio.sample, '16')
+    assert.equal(first.audio.seq, 1)
+    assert.ok(Buffer.from(first.audio.data, 'base64').length <= 640, 'frames never exceed 640 bytes')
+    // 0.4 s at 16 kHz mono s16 is 12800 bytes; MP3 encoder padding adds a little.
+    assert.ok(robot.state.pcmBytes > 11000, `expected real audio, got ${robot.state.pcmBytes} bytes`)
+    assert.ok(robot.state.pcmBytes < 17000, 'audio is bounded by the clip length')
+  } finally {
+    await runtime.close()
+    await robot.stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('direct legacy transport reports offline once the robot drops', async () => {
+  const robot = createFakeRobot()
+  await robot.start()
+  const runtime = await runtimeFor(robot)
+  try {
+    assert.ok(await robot.waitFor(() => runtime.connectionStatus(context).heartbeatFresh), 'heartbeat arrived')
+    await robot.stop()
+    assert.ok(await robot.waitFor(() => runtime.connectionStatus(context).online === false, 4000), 'reports offline')
+    assert.deepEqual(runtime.legacyStatus(context), { online: false, sessionId: null })
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('a robot that refuses the goal never reports arrival', async () => {
+  const robot = createFakeRobot({ refuseGoal: true })
+  await robot.start()
+  const events = []
+  const runtime = await runtimeFor(robot, { app: recorder(events) })
+  try {
+    assert.ok(await robot.waitFor(() => runtime.connectionStatus(context).heartbeatFresh), 'heartbeat arrived')
+    await runtime.legacyCommand({ ...context, message: {
+      command_id: 'cmd-2', action: 'set_goal', map_name: 'F1', path_name: 'P1', goal_id: 4, goal_object: null } })
+    assert.ok(await robot.waitFor(() => events.some(event => event.type === 'navigation_failed')), 'rejection surfaces')
+    assert.equal(events.some(event => event.type === 'arrived'), false)
+  } finally {
+    await runtime.close()
+    await robot.stop()
+  }
+})
+
+test('playback yields at a declared boundary when a reply is waiting', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'legacy-cut-'))
+  const file = join(directory, 'tone.mp3')
+  await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+    '-i', 'sine=frequency=440:duration=0.4', '-ar', '16000', '-ac', '1', '-b:a', '32k', '-y', file])
+  const mp3 = await readFile(file)
+  const robot = createFakeRobot()
+  await robot.start()
+  const advances = []
+  const runtime = await createDirectLegacyRuntime(recorder([], advances), {
+    config: [{ tenantId: TENANT, roomId: ROOM, deviceId: DEVICE, url: robot.url }],
+    prepareAudio: async () => ({ url: 'http://audio.test/tone.mp3' }),
+    fetchImpl: async () => new Response(mp3, { headers: { 'content-length': String(mp3.length) } }),
+    reconnectMs: 100000,
+  })
+  try {
+    assert.ok(await robot.waitFor(() => runtime.connectionStatus(context).heartbeatFresh), 'heartbeat arrived')
+    let waiting = false
+    const timer = setTimeout(() => { waiting = true }, 120)
+    await runtime.play({ ...context, source: 'tour', pointId: 'p1', text: '',
+      boundaries: [200, 400, 600], isPreemptRequested: () => waiting })
+    assert.ok(await robot.waitFor(() => advances.length > 0, 10000), 'playback reported')
+    clearTimeout(timer)
+    assert.equal(advances[0].status, 'preempted')
+    // Ten 20 ms frames are sent before the 200 ms boundary is reached.
+    assert.ok(robot.state.pcmBytes >= 5000 && robot.state.pcmBytes <= 8000,
+      `cut near the boundary, got ${robot.state.pcmBytes} bytes`)
+  } finally {
+    await runtime.close()
+    await robot.stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})

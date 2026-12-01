@@ -1,0 +1,20 @@
+{
+  "credit": "200",
+  "gross": "20",
+  "saved": "2",
+  "net": "18",
+  "balance": "182",
+  "lots": [
+    {
+      "discountBps": 10000,
+      "remaining": "100"
+    },
+    {
+      "discountBps": 9000,
+      "remaining": "82"
+    }
+  ],
+  "clientMutationsForbidden": true,
+  "internalUnfundedPlayback": true,
+  "internalLedgerRows": 0
+}

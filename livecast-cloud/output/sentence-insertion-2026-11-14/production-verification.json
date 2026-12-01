@@ -1,0 +1,11 @@
+{
+  "release": "20261114-sentence-insertion-v24",
+  "image": "miaofei-livecast:20261114-sentence-insertion-v24",
+  "matchedFiles": 15,
+  "health": {
+    "ok": true,
+    "service": "livecast-cloud",
+    "protocolVersion": 1
+  },
+  "unauthenticatedRooms": "401"
+}

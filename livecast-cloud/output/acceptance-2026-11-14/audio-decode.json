@@ -1,0 +1,27 @@
+[
+  {
+    "file": "定点第一轮.mp3",
+    "decodePassed": true,
+    "bytes": 181677
+  },
+  {
+    "file": "过渡播报.mp3",
+    "decodePassed": true,
+    "bytes": 40557
+  },
+  {
+    "file": "定点第二轮.mp3",
+    "decodePassed": true,
+    "bytes": 183021
+  },
+  {
+    "file": "弹幕回复.mp3",
+    "decodePassed": true,
+    "bytes": 45165
+  },
+  {
+    "file": "手动播报.mp3",
+    "decodePassed": true,
+    "bytes": 48429
+  }
+]

@@ -1,0 +1,58 @@
+name: miaofei-cloud-test
+services:
+  database:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: livecast
+      POSTGRES_USER: livecast_migrator
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?set DB_ADMIN_PASSWORD}
+    volumes:
+      - cloud-database:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U livecast_migrator -d livecast']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+  migrate:
+    build:
+      context: ..
+      dockerfile: livecast-cloud/Dockerfile
+    command: [node, scripts/migrate.js]
+    environment:
+      MIGRATION_DATABASE_URL: postgresql://livecast_migrator:${DB_ADMIN_PASSWORD}@database:5432/livecast
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+    depends_on:
+      database:
+        condition: service_healthy
+    restart: 'no'
+  web:
+    build:
+      context: ..
+      dockerfile: livecast-cloud/Dockerfile
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 4173
+      APP_ORIGIN: ${APP_ORIGIN:?set an HTTPS test origin}
+      CREDENTIALS_KEY: ${CREDENTIALS_KEY:?set CREDENTIALS_KEY}
+      DATABASE_URL: postgresql://livecast_runtime:${APP_DB_PASSWORD}@database:5432/livecast
+      # Empty disables forwarded-header trust. Configure only the verified peer.
+      VENDOR_ROBOT_STATE_URL: ${VENDOR_ROBOT_STATE_URL:-}
+      # Sites that drive old robots over a direct WS link hide the issued-device
+      # UI; the reference server keeps it by default.
+      ROBOT_ISSUANCE_UI: ${ROBOT_ISSUANCE_UI:-on}
+      TRUSTED_PROXY: ${TRUSTED_PROXY:-}
+    ports:
+      - '127.0.0.1:4180:4173'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+volumes:
+  cloud-database:

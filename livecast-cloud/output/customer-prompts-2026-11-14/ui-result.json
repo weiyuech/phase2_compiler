@@ -1,0 +1,11 @@
+{
+  "customerByokDisabledPromptsEditable": true,
+  "threeGroupsSixPurposes": true,
+  "draftsSurviveGroupSwitch": true,
+  "unsavedDraftBlocksPreview": true,
+  "customerSaveVisibleToAdmin": true,
+  "adminOwnAccountSeparate": true,
+  "restoreDefault": true,
+  "mobileFits": true,
+  "errors": []
+}

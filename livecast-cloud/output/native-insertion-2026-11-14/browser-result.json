@@ -1,0 +1,12 @@
+{
+  "legacyHidden": true,
+  "capableDeviceVisible": true,
+  "storedPreference": "interrupt",
+  "insertCommand": "insert_audio",
+  "requestedBoundaryMs": 3000,
+  "mainPlayCommands": 1,
+  "mainStillEnabledAfterReply": true,
+  "disconnectHidesChoice": true,
+  "mobileFits": true,
+  "pageErrors": []
+}

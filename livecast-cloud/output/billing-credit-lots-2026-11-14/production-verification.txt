@@ -1,0 +1,5 @@
+Release: 20261114-credit-lots-v22 ; matched files: 4
+running miaofei-livecast:20261114-credit-lots-v22
+{"ok":true,"service":"livecast-cloud","protocolVersion":1}025_credit_lots
+0
+{"administratorExempt":true,"requiresCredit":false,"fullDurationMs":3600000,"accountingUnchanged":true,"robotSoundTriggered":false}

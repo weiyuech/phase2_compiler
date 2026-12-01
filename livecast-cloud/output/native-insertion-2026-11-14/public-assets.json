@@ -1,0 +1,11 @@
+{
+  "localHealth": {
+    "ok": true,
+    "service": "livecast-cloud",
+    "protocolVersion": 1
+  },
+  "matchingPublicAssets": [
+    "/assets/index-DllA7Jjs.js",
+    "/assets/index-BWYP4FAp.css"
+  ]
+}

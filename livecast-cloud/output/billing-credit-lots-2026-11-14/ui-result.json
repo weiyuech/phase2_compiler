@@ -1,0 +1,20 @@
+{
+  "customer": {
+    "balance": "182.00",
+    "credit": "200.00",
+    "gross": "20.00",
+    "discount": "9折/原价分笔",
+    "saved": "2.00",
+    "net": "18.00",
+    "noManagementControls": true,
+    "noTechnicalCopy": true,
+    "mobileFits": true
+  },
+  "admin": {
+    "ownBillingRedirects": true,
+    "noOwnBeansNavigation": true,
+    "customerManagementVisible": true,
+    "internalBillingHidden": true
+  },
+  "errors": []
+}

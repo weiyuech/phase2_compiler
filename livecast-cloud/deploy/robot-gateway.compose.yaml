@@ -1,0 +1,16 @@
+# Apply after compose.yaml and staging.compose.yaml for the single gateway owner.
+# Set ROBOT_INVENTORY_HOST_PATH and ROBOT_TLS_PROXY_ADDRESSES in the protected
+# runtime env file. The inventory is provisioned by an operator, never by users.
+services:
+  web:
+    environment:
+      ROBOT_DEVICES_FILE: /run/livecast-robot/robots.json
+      ROBOT_TLS_PROXY_ADDRESSES: ${ROBOT_TLS_PROXY_ADDRESSES:?set exact Nginx frontend peer IP}
+      ROBOT_BARRAGE_ENABLED: ${ROBOT_BARRAGE_ENABLED:-0}
+      ROBOT_SENTENCE_INSERT_ENABLED: ${ROBOT_SENTENCE_INSERT_ENABLED:-false}
+      ROBOT_SENTENCE_INSERT_TRIAL_SCOPE: ${ROBOT_SENTENCE_INSERT_TRIAL_SCOPE:-}
+    volumes:
+      - type: bind
+        source: ${ROBOT_INVENTORY_HOST_PATH:?set private inventory path}
+        target: /run/livecast-robot/robots.json
+        read_only: true

@@ -1,0 +1,12 @@
+{
+  "delayedDownload": {
+    "continuedPastFirstBoundary": true,
+    "pausedAt": 9.216
+  },
+  "stopRace": {
+    "noResume": true
+  },
+  "robotHidden": true,
+  "prefetch": true,
+  "pageErrors": []
+}

@@ -1,0 +1,18 @@
+{
+  "release": "20261115-immediate-barrage-v29",
+  "image": "miaofei-livecast:20261115-immediate-barrage-v29",
+  "health": {
+    "ok": true,
+    "service": "livecast-cloud",
+    "protocolVersion": 1
+  },
+  "migration": "026_barrage_immediate",
+  "sourceHashesVerified": 6,
+  "servedBundleImmediateHint": true,
+  "servedBundleMinZero": true,
+  "globalSentenceEnabled": true,
+  "trialScopeEmpty": true,
+  "assets": [
+    "/assets/index-D5j2GlF5.js"
+  ]
+}

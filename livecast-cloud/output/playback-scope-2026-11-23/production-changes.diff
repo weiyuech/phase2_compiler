@@ -1,0 +1,253 @@
+diff --git a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/barrage-documents.js b/Users/user/robot-live-system/livecast-cloud/server/barrage-documents.js
+index d072078..05311a3 100644
+--- a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/barrage-documents.js
++++ b/Users/user/robot-live-system/livecast-cloud/server/barrage-documents.js
+@@ -124,7 +124,8 @@ export async function registerBarrageDocuments(app){
+     await app.audit.recordWithinTenant(tx,{tenantId,actorUserId:request.auth.userId,targetId:roomId,eventType,revision:before.revision+1,outcome:'success'})
+     return {program:publicProgram(await getProgram(tx,tenantId,roomId))}
+    })
+-   app.onRoomProgramChanged?.({tenantId,roomId})
++   request.roomProgramAffects='barrage'
++   app.onRoomProgramChanged?.({tenantId,roomId,affects:'barrage'})
+    return result
+   }
+   app.post(path,{config:{allowMultipart:true,rateLimit:{max:10,timeWindow:'1 minute'}},preParsing:boundedMultipart},async(request,reply)=>{
+
+diff --git a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/barrage-live.js b/Users/user/robot-live-system/livecast-cloud/server/barrage-live.js
+index 05ba1ed..889c4fe 100644
+--- a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/barrage-live.js
++++ b/Users/user/robot-live-system/livecast-cloud/server/barrage-live.js
+@@ -330,6 +330,9 @@ export async function registerBarrageLive(app, { enabled = false, maxWorkers = 1
+   }
+   app.addHook('onResponse', async (request, reply) => {
+     if (!request.auth || reply.statusCode >= 400 || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return
++    // A handler that declared its change scope has already stopped only the
++    // affected path. Unknown room mutations keep the conservative stop.
++    if (request.roomProgramAffects) return
+     const { path, tenantId } = roomMutationRoute(request)
+     const match = /^\/api\/v1\/rooms\/([0-9a-f-]+)(?:\/(configuration|profiles|program|device|barrage-documents)(?:\/|$)|$)/i.exec(path)
+     if (match && request.method === 'PATCH' && !match[2] && request.roomLiveUrlChanged !== true) return
+
+diff --git a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/delivery-config.js b/Users/user/robot-live-system/livecast-cloud/server/delivery-config.js
+index f7bdeb3..fdd7029 100644
+--- a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/delivery-config.js
++++ b/Users/user/robot-live-system/livecast-cloud/server/delivery-config.js
+@@ -4,6 +4,13 @@ import { requirePlatformAdmin } from './admin.js'
+ import { SECRET_FIELDS, configuredSecrets, setSecretScope } from './secrets.js'
+ 
+ export const defaultOptions = { ttsCluster:'volcano_tts', ttsResourceId:'seed-tts-1.0', ttsTimeoutMs:30000, llmTimeoutMs:8000, llmMaxTokens:4096 }
++// A service profile belongs to one playback path. Changing barrage voice or
++// model must not stop a stationary loop, and vice versa. Tour transition has no
++// running path yet, so its profile change stops nothing.
++const PROFILE_CHANGE_AFFECTS = Object.freeze({ barrage:'barrage', cruise:'all', transit:'none' })
++export function configurationChangeAffects(kind) {
++  return PROFILE_CHANGE_AFFECTS[kind] || 'all'
++}
+ function options(input = {}) {
+   object(input, Object.keys(defaultOptions))
+   const v = { ...defaultOptions, ...input }
+@@ -102,9 +109,10 @@ export async function registerDeliveryConfig(app,{vault}) {
+           credentials_encrypted=EXCLUDED.credentials_encrypted,revision=EXCLUDED.revision,prompt_mode='default',custom_prompt='',style_requirement='',updated_at=now()`,
+           [t,r,kind,value.provider,value.model,value.voice,value.fallbackProvider,value.fallbackModel,value.deepseekPlatform,JSON.stringify(extra),envelope,expected+1])
+         await audit(tx,request,t,r,admin?'admin.configuration_updated':'configuration.updated',expected+1)
+-        return {revision:expected+1,configured:configuredSecrets(secrets),tenantId:t,roomId:r}
++        return {revision:expected+1,configured:configuredSecrets(secrets),tenantId:t,roomId:r,kind}
+       })
+-      app.onRoomProgramChanged?.(result)
++      request.roomProgramAffects=configurationChangeAffects(result.kind)
++      app.onRoomProgramChanged?.({...result,affects:request.roomProgramAffects})
+       return {revision:result.revision,configured:result.configured}
+     })
+     app.delete(base+'/configuration/:kind',async(request,reply)=>{
+@@ -114,9 +122,10 @@ export async function registerDeliveryConfig(app,{vault}) {
+       const result=await scoped(request,true,eventType,async(tx,t,r)=>{
+         const revisions=await resetRoomServiceConfiguration(tx,t,r,{kinds:[kind],revisions:{[kind]:expected}})
+         await audit(tx,request,t,r,eventType,revisions[kind])
+-        return {tenantId:t,roomId:r,revision:revisions[kind]}
++        return {tenantId:t,roomId:r,revision:revisions[kind],kind}
+       })
+-      app.onRoomProgramChanged?.(result)
++      request.roomProgramAffects=configurationChangeAffects(result.kind)
++      app.onRoomProgramChanged?.({...result,affects:request.roomProgramAffects})
+       reply.header('Cache-Control','no-store')
+       return {revision:result.revision,configured:configuredSecrets({})}
+     })
+@@ -130,7 +139,8 @@ export async function registerDeliveryConfig(app,{vault}) {
+         await audit(tx,request,t,r,eventType)
+         return {tenantId:t,roomId:r,revisions}
+       })
+-      app.onRoomProgramChanged?.(result)
++      request.roomProgramAffects='all'
++      app.onRoomProgramChanged?.({...result,affects:request.roomProgramAffects})
+       reply.header('Cache-Control','no-store')
+       return {revisions:result.revisions}
+     })
+@@ -152,9 +162,10 @@ export async function registerDeliveryConfig(app,{vault}) {
+           credentials_encrypted=EXCLUDED.credentials_encrypted,revision=EXCLUDED.revision,updated_at=now()`,
+           [t,r,kind,envelope,expected+1])
+         await audit(tx,request,t,r,admin?'admin.configuration_updated':'configuration.updated',expected+1)
+-        return {revision:expected+1,configured:configuredSecrets(secrets),tenantId:t,roomId:r}
++        return {revision:expected+1,configured:configuredSecrets(secrets),tenantId:t,roomId:r,kind}
+       })
+-      app.onRoomProgramChanged?.(result)
++      request.roomProgramAffects=configurationChangeAffects(result.kind)
++      app.onRoomProgramChanged?.({...result,affects:request.roomProgramAffects})
+       reply.header('Cache-Control','no-store')
+       return {revision:result.revision,configured:result.configured}
+     })
+
+diff --git a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/extensions.js b/Users/user/robot-live-system/livecast-cloud/server/extensions.js
+index 978326c..de6ba7a 100644
+--- a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/extensions.js
++++ b/Users/user/robot-live-system/livecast-cloud/server/extensions.js
+@@ -13,7 +13,7 @@ import { fail, id, object, choice } from './validation.js'
+ import { PROFILE_KINDS, publicProfile, getSetService, requireByokSet } from './profiles.js'
+ import { registerAssets } from './assets.js'
+ import { registerBarrageDocuments } from './barrage-documents.js'
+-import { getProgram } from './programs.js'
++import { getProgram, playbackProgramConfiguration } from './programs.js'
+ import { resolvePrompt } from './prompt-policy.js'
+ import { createManagedServices } from './managed-services.js'
+ 
+@@ -34,10 +34,29 @@ export function createExtensions({ vault, fetchImpl = fetch, maxConcurrent = 8,
+         if (operation.tenantId === tenantId && operation.customerConfigurationTest) operation.controller.abort(new Error('账号服务权限已变更'))
+       }
+     })
+-    app.decorate('onRoomProgramChanged', ({tenantId,roomId}) => {
+-      void app.barrageRuntime.stopRoom({ tenantId, roomId, reason: 'room-program-changed' }).catch(() => {})
+-      void app.robotRuntime.stop({ tenantId, roomId, preserveShortcut: true }).catch(() => {})
+-      for (const operation of active.values()) if (operation.tenantId===tenantId && operation.roomId===roomId) operation.controller.abort(new Error('播报模式或资料已变更'))
++    app.decorate('onRoomProgramChanged', ({tenantId,roomId,affects='all'}) => {
++      // A room has two independent playback paths. A change to one must not tear
++      // down the other: changing barrage knowledge while a stationary loop is
++      // running should at most cancel a barrage reply, not stop the loop.
++      // Unknown scopes stay conservative and stop both paths.
++      if (!['barrage','stationary','all','none'].includes(affects)) affects = 'all'
++      if (affects === 'none') return
++      if (affects === 'barrage' || affects === 'all') {
++        void app.barrageRuntime.stopRoom({ tenantId, roomId, reason: 'room-program-changed' }).catch(() => {})
++      }
++      if (affects === 'barrage') {
++        void app.robotRuntime.stop({ tenantId, roomId, source: 'barrage' }).catch(() => {})
++      } else if (affects === 'stationary') {
++        void app.robotRuntime.stop({ tenantId, roomId, source: 'stationary' }).catch(() => {})
++      } else {
++        void app.robotRuntime.stop({ tenantId, roomId, preserveShortcut: true }).catch(() => {})
++      }
++      for (const operation of active.values()) {
++        if (operation.tenantId !== tenantId || operation.roomId !== roomId) continue
++        if (affects === 'barrage' && operation.purpose !== 'barrage') continue
++        if (affects === 'stationary' && operation.purpose !== 'stationary') continue
++        operation.controller.abort(new Error(affects === 'barrage' ? '弹幕资料已变更' : '播报模式或资料已变更'))
++      }
+     })
+     const tenant = (request, fn) => app.database.withTenant(request.auth.tenantId, tx => fn(tx, request.auth.tenantId))
+     for (const method of ['GET', 'PUT']) app.route({ method, url: '/api/v1/profiles/:kind/credentials', handler: async () => fail(410, '请使用直播组合专属的模型与语音设置页') })
+@@ -60,7 +79,7 @@ export function createExtensions({ vault, fetchImpl = fetch, maxConcurrent = 8,
+       const key = JSON.stringify([owner, roomId])
+       if (active.has(key) || active.size >= maxConcurrent || [...active.values()].filter(item => item.tenantId === owner).length >= 4) fail(429, '已有改写正在准备，请稍后重试')
+       const controller = new AbortController()
+-      active.set(key, { controller, tenantId: owner, roomId })
++      active.set(key, { controller, tenantId: owner, roomId, purpose })
+       const cancel = () => { if (!reply.raw.writableFinished) controller.abort(new Error('请求已取消')) }
+       request.raw.once('aborted', cancel); reply.raw.once('close', cancel)
+       let monitor
+@@ -93,7 +112,7 @@ export function createExtensions({ vault, fetchImpl = fetch, maxConcurrent = 8,
+               return {service:current,program:await getProgram(tx,tenantId,roomId,{allGroups:false}),policy:await resolvePrompt(tx,tenantId,purpose),profileRevision:Number(profile?.revision??0)}
+             })
+             if(profileRevision!==Number(data.profile.revision??0))throw new Error('服务配置已更新')
+-            if(program.revision!==data.program.revision || policy.revision!==data.policy.revision)throw new Error('播报模式、资料或提示词已更新')
++            if(JSON.stringify(playbackProgramConfiguration(program,purpose))!==JSON.stringify(playbackProgramConfiguration(data.program,purpose)) || policy.revision!==data.policy.revision)throw new Error('播报模式、资料或提示词已更新')
+             controller.signal.throwIfAborted()
+           } catch (error) { controller.abort(error); throw error }
+         }
+
+diff --git a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/programs.js b/Users/user/robot-live-system/livecast-cloud/server/programs.js
+index 49b5bb0..1b76d3d 100644
+--- a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/programs.js
++++ b/Users/user/robot-live-system/livecast-cloud/server/programs.js
+@@ -4,6 +4,34 @@ import {requireSet} from './profiles.js'
+ import {requirePlatformAdmin} from './admin.js'
+ import {PROMPTS,resolvePrompt,publicPromptStatus} from './prompt-policy.js'
+ import {platformForUrl,platformLevels} from './runtime/live-platforms.js'
++const BARRAGE_PROGRAM_FIELDS = new Set(['barrageKnowledge','barrageNamed','barrageReplyRules','barragePlaybackMode'])
++const STATIONARY_PROGRAM_FIELDS = new Set(['stationaryText','stationaryGroups','activeStationaryGroupId','stationarySpeech'])
++// Tour transition has no running playback path yet. Changing only its voice
++// must not stop the independent stationary loop or a barrage session.
++const TOUR_PROGRAM_FIELDS = new Set(['tourTransitSpeech'])
++export function programChangeScope(body={}){
++ const changed=Object.keys(body).filter(key=>key!=='revision'&&key!=='currentPassword')
++ if(!changed.length)return 'none'
++ if(changed.every(key=>BARRAGE_PROGRAM_FIELDS.has(key)))return 'barrage'
++ if(changed.every(key=>STATIONARY_PROGRAM_FIELDS.has(key)))return 'stationary'
++ if(changed.every(key=>TOUR_PROGRAM_FIELDS.has(key)))return 'none'
++ return 'all'
++}
++export function playbackProgramConfiguration(program,source){
++ // The editor revision spans every path. Playback must track the values its
++ // own path uses, so an unrelated save cannot invalidate a prepared round.
++ const common={mode:program.mode,speechSpeed:program.speechSpeed}
++ if(source==='stationary')return {...common,stationaryGroups:program.stationaryGroups,
++  activeStationaryGroupId:program.activeStationaryGroupId,stationaryText:program.stationaryText,
++  stationarySpeech:program.stationarySpeech}
++ if(source==='barrage')return {...common,barrageKnowledge:program.barrageKnowledge,
++  barrageKnowledgeSource:program.barrageKnowledgeSource,barrageNamed:program.barrageNamed,
++  barrageReplyRules:program.barrageReplyRules,barragePlaybackMode:program.barragePlaybackMode,
++  levels:program.levels,platformLabel:program.platformLabel}
++ if(source==='transit')return {...common,tourTransitSpeech:program.tourTransitSpeech}
++ if(source==='point'||source==='manual')return common
++ return program
++}
+ export function publicProgram(program){
+  const {barrageKnowledge,...result}=program
+  return result
+@@ -174,7 +202,9 @@ export async function registerPrograms(app){
+     await app.audit.recordWithinTenant(tx,{tenantId,actorUserId:r.auth.userId,targetId:roomId,eventType,revision:program.revision,outcome:'success'})
+     return {program}
+    })
+-   app.onRoomProgramChanged?.({tenantId,roomId})
++   const affects=programChangeScope(r.body)
++   r.roomProgramAffects=affects
++   app.onRoomProgramChanged?.({tenantId,roomId,affects})
+    if(r.body.stationaryGroups)await app.robotRuntime?.refreshBoardPoints?.({tenantId,roomId})
+    return result
+   })
+
+diff --git a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/robot-devices.js b/Users/user/robot-live-system/livecast-cloud/server/robot-devices.js
+index 0466434..ab2ec2c 100644
+--- a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/robot-devices.js
++++ b/Users/user/robot-live-system/livecast-cloud/server/robot-devices.js
+@@ -1012,6 +1012,9 @@ export async function registerRobotDevices(app, { inventory = [], production = f
+     // Both customer/admin root PATCH routes edit only name and live URL.
+     // Neither changes narration, its prepared next round, or its output claim.
+     if (request.method === 'PATCH' && !match[2]) return
++    // A handler that declared its change scope has already stopped the affected
++    // playback path. Keep this fallback for mutations that did not declare one.
++    if (request.roomProgramAffects) return
+     const roomId = match[1].toLowerCase()
+     const key = startKey({ tenantId, roomId })
+     startEpochs.set(key, (startEpochs.get(key) || 0) + 1)
+
+diff --git a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/robot-audio.js b/Users/user/robot-live-system/livecast-cloud/server/robot-audio.js
+index 6ef86c3..b010c27 100644
+--- a/private/tmp/livecast-scope-release-20261123/livecast-cloud/server/robot-audio.js
++++ b/Users/user/robot-live-system/livecast-cloud/server/robot-audio.js
+@@ -5,7 +5,7 @@ import { synthesizePreview } from './preview-tts.js'
+ import { completePrompt, rewritePoint } from './rewriter.js'
+ import { readDelivery } from './delivery-config.js'
+ import { getSetService } from './profiles.js'
+-import { getProgram } from './programs.js'
++import { getProgram, playbackProgramConfiguration } from './programs.js'
+ import { resolvePrompt } from './prompt-policy.js'
+ import { fail, id } from './validation.js'
+ import { assetPlaybackBytes, readStationaryPlaylist, readStationaryRound, saveStationaryAudio } from './assets.js'
+@@ -263,7 +263,8 @@ export function createRobotAudioPreparer({ app, vault, origin, fetchImpl = fetch
+       // One speed per room, applied at synthesis: the provider then returns the
+       // audio and its timestamps already scaled, so nothing downstream converts.
+       const speechRate = speechRateFor(data.program?.speechSpeed)
+-      const fingerprint = value => source === 'shortcut' ? value.asset.id : JSON.stringify({ service: value.service.revision, program: value.program,
++      const fingerprint = value => source === 'shortcut' ? value.asset.id : JSON.stringify({ service: value.service.revision,
++        program: playbackProgramConfiguration(value.program, source),
+         point: value.point, asset: value.asset?.id, prompts: value.prompts.map(p => [p.kind, p.revision]), profile: value.profile.revision ?? 0 })
+       const initial = fingerprint(data)
+       const verify = async () => {
