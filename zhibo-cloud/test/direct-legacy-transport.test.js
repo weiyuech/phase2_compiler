@@ -148,9 +148,21 @@ test('playback yields at a declared boundary when a reply is waiting', async () 
     assert.ok(await robot.waitFor(() => advances.length > 0, 10000), 'playback reported')
     clearTimeout(timer)
     assert.equal(advances[0].status, 'preempted')
-    // Ten 20 ms frames are sent before the 200 ms boundary is reached.
-    assert.ok(robot.state.pcmBytes >= 5000 && robot.state.pcmBytes <= 8000,
+    // Ten 20 ms frames are sent before the 200 ms boundary is reached, plus a
+    // short fade so the cut is not a click.
+    assert.ok(robot.state.pcmBytes >= 5000 && robot.state.pcmBytes <= 10000,
       `cut near the boundary, got ${robot.state.pcmBytes} bytes`)
+    await new Promise(resolve => setTimeout(resolve, 120))
+    const frames = robot.state.pcm
+    const peak = frame => {
+      let max = 0
+      for (let i = 0; i + 1 < frame.length; i += 2) max = Math.max(max, Math.abs(frame.readInt16LE(i)))
+      return max
+    }
+    const last = peak(frames[frames.length - 1])
+    const steady = peak(frames[Math.floor(frames.length / 2)])
+    assert.ok(steady > 0, 'the clip really carries audio')
+    assert.ok(last < steady * 0.6, `the cut fades out, steady ${steady} vs last ${last}`)
   } finally {
     await runtime.close()
     await robot.stop()

@@ -326,9 +326,13 @@ export async function createDirectLegacyRuntime(app, {
     for (let offset = 0, seq = 1; offset < pcm.length; offset += legacyPcmFrameBytes, seq++) {
       const positionMs = (seq - 1) * 20
       while (nextBoundary < boundaries.length && boundaries[nextBoundary] <= positionMs) nextBoundary++
-      // A boundary is the only place this stream may yield.
+      // A boundary is the only place this stream may yield. Cutting mid-frame
+      // clicks on the robot's speaker, so the last three frames fade out.
       if (nextBoundary < boundaries.length && boundaries[nextBoundary] <= positionMs + 20
-        && isPreemptRequested?.() === true) return 'preempted'
+        && isPreemptRequested?.() === true) {
+        await fadeOut(entry, pcm, offset, seq, signal)
+        return 'preempted'
+      }
       if (signal.aborted || isCurrent?.() === false || entry.playbacks.get(source) !== playback) return 'abandoned'
       const delay = previousSentAt === null ? 0 : Math.max(0, previousSentAt + 20 - now())
       if (delay) await sleep(delay, signal)
@@ -342,6 +346,25 @@ export async function createDirectLegacyRuntime(app, {
       previousSentAt = now()
     }
     return 'completed'
+  }
+
+  /** Three frames of decreasing gain — about 60 ms — so a cut is heard as a
+   * fade rather than a click. Best effort: a closed socket simply ends it. */
+  async function fadeOut(entry, pcm, offset, seq, signal) {
+    const gains = [1, 0.55, 0.2]
+    for (let index = 0; index < gains.length; index++) {
+      if (signal?.aborted || entry.socket?.readyState !== 1) return
+      const start = offset + index * legacyPcmFrameBytes
+      if (start >= pcm.length) return
+      const slice = Buffer.from(pcm.buffer, pcm.byteOffset + start,
+        Math.min(legacyPcmFrameBytes, pcm.length - start))
+      for (let i = 0; i + 1 < slice.length; i += 2) {
+        const scaled = Math.round(slice.readInt16LE(i) * gains[index])
+        slice.writeInt16LE(Math.max(-32768, Math.min(32767, scaled)), i)
+      }
+      try { entry.socket.send(JSON.stringify(legacyPcmMessage(slice, seq + index))) } catch { return }
+      if (index < gains.length - 1) await sleep(20, signal).catch(() => {})
+    }
   }
 
   /** Play an already-prepared audio URL — the coordinator's play_audio envelope.
