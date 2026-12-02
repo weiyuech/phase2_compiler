@@ -4,3 +4,4 @@
 ALTER TABLE audio_assets DROP CONSTRAINT IF EXISTS audio_assets_bytes_check;
 ALTER TABLE audio_assets ADD CONSTRAINT audio_assets_bytes_check
   CHECK (octet_length(bytes) BETWEEN 1 AND 52428800);
+INSERT INTO schema_migrations(version) VALUES ('033_audio_library_quota');
