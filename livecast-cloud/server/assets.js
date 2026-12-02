@@ -8,10 +8,12 @@ import { requirePlatformAdmin } from './admin.js'
 import { correctGeneratedAudioOnset } from './generated-audio-onset.js'
 import { detectSentenceBoundaries } from './audio-silence.js'
 
-const MAX_FILE_BYTES = 5 * 1024 * 1024
+const MAX_FILE_BYTES = 50 * 1024 * 1024
 const MAX_REQUEST_BYTES = MAX_FILE_BYTES + 64 * 1024
-const MAX_TENANT_BYTES = 50 * 1024 * 1024
+const MAX_TENANT_BYTES = 1024 * 1024 * 1024
 export const MAX_ASSETS = 100
+// Library capacity is separate from the stationary playlist limit above.
+const MAX_LIBRARY_ASSETS = 1000
 const URL_LIFETIME_MS = 10 * 60 * 1000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const FIELDS = 'id,name,mime,sample_rate,channels,duration_ms,octet_length(bytes) AS size,created_at,stationary_group_id,stationary_tts_key IS NOT NULL AS generated,sentence_end_ms'
@@ -44,7 +46,7 @@ async function audioUsage(tx, tenantId) {
 }
 
 function fits(usage, bytes) {
-  return usage.count < MAX_ASSETS && usage.size + bytes <= MAX_TENANT_BYTES
+  return usage.count < MAX_LIBRARY_ASSETS && usage.size + bytes <= MAX_TENANT_BYTES
 }
 
 async function insertAsset(tx, tenantId, roomId, { name, durationMs, bytes, key = null, stationaryGroupId = null, sentenceEndMs = null }) {
@@ -108,7 +110,7 @@ export function boundedMultipart(request, _reply, payload, done) {
   const limiter = new Transform({ transform(chunk, _encoding, callback) {
     received += chunk.length
     this.receivedEncodedLength = received
-    if (received > MAX_REQUEST_BYTES) return callback(Object.assign(new Error('上传请求超过 5 MiB 限制'), { statusCode: 413 }))
+    if (received > MAX_REQUEST_BYTES) return callback(Object.assign(new Error('上传请求超过 50 MiB 限制'), { statusCode: 413 }))
     callback(null, chunk)
   } })
   // multipart consumes request.raw; drain the counter to avoid backpressure deadlock.
@@ -189,7 +191,7 @@ export async function registerAssets(app, { signingKey, origin } = {}) {
     onRequest: noStore, preParsing: boundedMultipart }, async (request, reply) => {
     if (!request.isMultipart()) fail(415, '请使用 multipart/form-data 上传 MP3 文件')
     const declaredSize = Number(request.headers['content-length'])
-    if (Number.isFinite(declaredSize) && declaredSize > MAX_REQUEST_BYTES) fail(413, '上传请求超过 5 MiB 限制')
+    if (Number.isFinite(declaredSize) && declaredSize > MAX_REQUEST_BYTES) fail(413, '上传请求超过 50 MiB 限制')
     const { tenantId } = await collectionIdentity(request)
     const ownUploads = uploadsByTenant.get(tenantId) || 0
     if (activeUploads >= 4 || ownUploads >= 2) fail(429, '上传任务繁忙，请稍后重试')
@@ -218,7 +220,7 @@ export async function registerAssets(app, { signingKey, origin } = {}) {
       const asset = await collectionScope(request, async (tx, owner, roomId) => {
         await tx.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [owner])
         if(roomId)await requireSet(tx,owner,roomId,{lock:true})
-        if (!fits(await audioUsage(tx, owner), file.buffer.length)) fail(409, '音频库已达 100 个文件或 50 MiB 上限')
+        if (!fits(await audioUsage(tx, owner), file.buffer.length)) fail(409, '音频库已达 1000 个文件或 1 GiB 上限')
         return insertAsset(tx, owner, roomId, { name: file.name, bytes: file.buffer, durationMs, sentenceEndMs })
       })
       return reply.code(201).send({ asset })

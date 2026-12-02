@@ -136,7 +136,7 @@ test('uploads reject fake MP3, wrong MIME, wrong name/field, oversized requests 
   assert.equal((await upload(app, alice, audio, { name: 'file.txt' })).statusCode, 400)
   assert.equal((await upload(app, alice, audio, { field: 'filePath' })).statusCode, 400)
   assert.equal((await upload(app, alice, Buffer.alloc(0))).statusCode, 400)
-  assert.equal((await upload(app, alice, Buffer.alloc(5 * 1024 * 1024 + 1))).statusCode, 413)
+  assert.equal((await upload(app, alice, Buffer.alloc(50 * 1024 * 1024 + 1))).statusCode, 413)
   // Mutate the MPEG sampling-rate bits in every frame from 16 kHz to 24 kHz.
   const wrongRate = Buffer.from(audio)
   for (let index = 0; index < wrongRate.length - 3; index++) {
@@ -153,12 +153,12 @@ test('tenant asset limits are enforced inside a locked transaction', async t => 
   const alice = await signup(app, 'alice')
   const owner = alice.user.tenantId
   await database.withTenant(owner, async tx => {
-    for (let i = 0; i < 99; i++) await tx.query(`INSERT INTO audio_assets(id,tenant_id,name,mime,sample_rate,channels,duration_ms,bytes)
+    for (let i = 0; i < 999; i++) await tx.query(`INSERT INTO audio_assets(id,tenant_id,name,mime,sample_rate,channels,duration_ms,bytes)
       VALUES($1,$2,'fixture.mp3','audio/mpeg',16000,1,400,$3)`, [randomUUID(), owner, audio])
   })
   const competing = await Promise.all([upload(app, alice), upload(app, alice)])
   assert.deepEqual(competing.map(result => result.statusCode).sort(), [201, 409])
-  assert.equal((await call(app, alice, 'GET', '/api/v1/assets')).json().assets.length, 100)
+  assert.equal((await call(app, alice, 'GET', '/api/v1/assets')).json().assets.length, 1000)
 })
 
 test('an uploaded asset reports whether it can host an interruption', async t => {

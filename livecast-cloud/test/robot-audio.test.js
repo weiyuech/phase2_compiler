@@ -502,15 +502,16 @@ test('room archive preserves selected, point, uploaded and other-room assets whi
     await tx.query(`INSERT INTO points(id,tenant_id,room_id,name,audio_asset_id) VALUES($1,$2,$3,'linked',$4)`,
       [randomUUID(), tenantId, roomId, point.assetId])
     await tx.query(`INSERT INTO audio_assets(id,tenant_id,name,mime,sample_rate,channels,duration_ms,bytes)
-      SELECT gen_random_uuid(),$1,'keep.mp3','audio/mpeg',16000,1,396,$2 FROM generate_series(1,94)`, [tenantId,validMp3])
+      SELECT gen_random_uuid(),$1,'keep.mp3','audio/mpeg',16000,1,396,$2 FROM generate_series(1,994)`, [tenantId,validMp3])
   })
   // Already validated live audio supports 8 MiB and ten minutes. The old
   // upload-only checks remain active for rows without a generated key.
-  const long = { durationMs: 600000, bytes: Buffer.alloc(5 * 1024 * 1024 + 1) }
+  const long = { durationMs: 600000, bytes: Buffer.alloc(6 * 1024 * 1024) }
+  const tooLong = { durationMs: 600000, bytes: Buffer.alloc(50 * 1024 * 1024 + 1) }
   const latest = await save(long)
   assert.ok(latest.assetId)
   const remaining = (await x.db.withTenant(tenantId, tx => tx.query('SELECT id FROM audio_assets WHERE tenant_id=$1', [tenantId]))).rows.map(r => r.id)
-  assert.equal(remaining.length, 100)
+  assert.equal(remaining.length, 1000)
   assert.ok(!remaining.includes(oldest.assetId))
   for (const id of [otherRoom.assetId, selected.assetId, point.assetId, x.assetA.id, x.assetA2.id]) assert.ok(remaining.includes(id))
   await assert.rejects(x.db.withTenant(tenantId, tx => tx.query(`INSERT INTO audio_assets(id,tenant_id,name,mime,sample_rate,channels,duration_ms,bytes)
