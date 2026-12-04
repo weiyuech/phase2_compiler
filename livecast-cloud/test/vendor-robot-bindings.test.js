@@ -349,3 +349,37 @@ test('matched assignment plays over the vendor bridge until the authenticated na
   cutover.ws.close()
   await cutoverClosed
 })
+
+test('releasing a vendor assignment frees the board for a different tenant', async t => {
+  const x = await setup(t)
+  const roomA = await x.room(x.a, 'Holder'), roomB = await x.room(x.b, 'Receiver')
+  x.state({ devices: [{ device_id: full, device_code: code }], bindings: {} })
+  const put = (who, tenant, room, payload) => x.call(who, 'PUT', '/api/v1/admin/customers/' + tenant + '/sets/' + room + '/device', payload)
+  const release = (who, tenant, payload) => x.call(who, 'POST', '/api/v1/admin/customers/' + tenant + '/devices/release', payload)
+
+  assert.equal((await put(x.admin, x.a.tenantId, roomA, { deviceCode: code })).statusCode, 200)
+  const listed = (await x.call(x.admin, 'GET', '/api/v1/admin/customers/' + x.a.tenantId + '/devices')).json()
+  assert.equal(listed.devices.find(device => device.source === 'vendor')?.deviceId, full)
+
+  assert.equal((await release(x.a, x.a.tenantId, { deviceId: code })).statusCode, 403)
+  assert.equal((await release(x.admin, x.a.tenantId, { deviceId: 'NOPE' })).statusCode, 400)
+  assert.equal((await release(x.admin, x.b.tenantId, { deviceId: code })).json().released, false)
+
+  const result = await release(x.admin, x.a.tenantId, { deviceId: code, reason: '转让' })
+  assert.equal(result.statusCode, 200)
+  assert.deepEqual(result.json(), { released: true, deviceId: full, deviceCode: code })
+  assert.equal(result.headers['cache-control'], 'no-store')
+
+  const after = (await x.call(x.admin, 'GET', '/api/v1/admin/customers/' + x.a.tenantId + '/devices')).json()
+  assert.equal(after.devices.some(device => device.deviceId === full), false,
+    'the board no longer belongs to the old tenant')
+  const tombstone = await x.database.withTenant(x.a.tenantId, tx => tx.query(
+    'SELECT device_id,released_by,reason FROM released_vendor_devices'))
+  assert.equal(tombstone.rows.length, 1)
+  assert.deepEqual([tombstone.rows[0].device_id, tombstone.rows[0].released_by, tombstone.rows[0].reason],
+    [full, x.admin.id, '转让'])
+
+  assert.equal((await release(x.admin, x.a.tenantId, { deviceId: code })).json().released, false, 'idempotent')
+  assert.equal((await put(x.admin, x.b.tenantId, roomB, { deviceId: full })).statusCode, 200,
+    'the released board can be assigned to another tenant')
+})

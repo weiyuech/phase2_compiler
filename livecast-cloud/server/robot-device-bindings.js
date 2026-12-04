@@ -226,6 +226,39 @@ export function registerRobotDeviceBindings(app, { inventory, readVendor, capabi
       return { ok: true }
     })
   }
+  // A vendor-assigned board has no issued credential to revoke. Releasing it
+  // removes the account-level assignment and frees the short code so a
+  // different tenant can bind the same board. Idempotent by design.
+  app.post('/api/v1/admin/customers/:tenantId/devices/release', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    object(request.body, ['deviceId', 'reason'], ['deviceId'])
+    await requirePlatformAdmin(app.database, request.auth.userId)
+    const tenantId = id(request.params.tenantId).toLowerCase()
+    const value = String(request.body.deviceId || '').trim().toUpperCase()
+    const isShort = value.startsWith('LC-')
+    const code = isShort ? value : deviceCode(value)
+    if (!/^[0-9A-F]{12}$/.test(value) && !/^LC-[0-9A-F]{4}-[0-9A-F]{4}$/.test(value)) fail(400, '请提供完整设备编号或短设备码')
+    const reason = request.body.reason === undefined ? null : String(request.body.reason).trim().slice(0, 200) || null
+    await app.audit.prepare({ tenantId, eventType: 'admin.device_binding_changed' })
+    return app.database.withTenant(tenantId, async tx => {
+      await requirePlatformAdmin(tx, request.auth.userId, { lock: true })
+      const tenant = await tx.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [tenantId])
+      if (!tenant.rows.length) fail(404, '未找到此客户')
+      const found = await tx.query(`SELECT a.* FROM vendor_robot_assignments a
+        WHERE a.tenant_id=$1 AND (a.device_code=$2 OR a.device_id=$3)`, [tenantId, code, isShort ? null : value])
+      if (!found.rows.length) return { released: false, deviceCode: code }
+      const row = found.rows[0]
+      await tx.query('DELETE FROM robot_room_bindings WHERE tenant_id=$1 AND vendor_assignment_id=$2', [tenantId, row.id])
+      await tx.query(`INSERT INTO released_vendor_devices(id,tenant_id,device_id,device_code,released_by,reason)
+        VALUES($1,$2,$3,$4,$5,$6)`, [randomUUID(), tenantId, row.device_id || value, row.device_code, request.auth.userId, reason])
+      await tx.query('DELETE FROM vendor_robot_assignments WHERE id=$1 AND tenant_id=$2', [row.id, tenantId])
+      await tx.query('SELECT livecast_release_vendor_code($1)', [row.device_code])
+      await app.audit.recordWithinTenant(tx, { tenantId, actorUserId: request.auth.userId,
+        targetId: row.id, eventType: 'admin.device_binding_changed', outcome: 'success' })
+      return { released: true, deviceId: row.device_id || value, deviceCode: row.device_code }
+    })
+  })
+
   app.post('/api/v1/admin/devices/lookup', async request => {
     await requirePlatformAdmin(app.database, request.auth.userId)
     object(request.body, ['deviceId','deviceCode'])
