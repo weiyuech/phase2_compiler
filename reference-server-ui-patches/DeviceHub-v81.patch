@@ -1,0 +1,73 @@
+--- a/web/src/components/DeviceHub.vue
++++ b/web/src/components/DeviceHub.vue
+@@ -33,6 +33,7 @@
+ }, { flush: 'sync' })
+ const roomId = ref('')
+ const dialog = ref(null)
++const revokeDialog = ref(null)
+ const controller = new AbortController()
+ let timer, requestId = 0
+ 
+@@ -158,9 +159,37 @@
+   finally { busy.value = false }
+ }
+ 
++function requestRevoke(device) {
++  revokeDialog.value = device
++  error.value = ''
++  notice.value = ''
++}
++
++async function revoke(device) {
++  if (!device || busy.value) return
++  busy.value = true
++  error.value = ''
++  notice.value = ''
++  try {
++    const vendor = device.source === 'vendor'
++    const owner = props.tenantId || props.accountTenantId
++    const path = vendor
++      ? `/admin/customers/${encodeURIComponent(owner)}/devices/release`
++      : `/admin/customers/${encodeURIComponent(owner)}/devices/revoke`
++    const targetId = identifier(device)
++    await api(path, { method: 'POST', body: { deviceId: targetId, reason: vendor ? '平台管理后台释放' : '平台管理后台吊销' }, signal: controller.signal })
++    revokeDialog.value = null
++    notice.value = vendor
++      ? `${targetId} 已从当前账号释放，可在其他账号重新关联。`
++      : `${targetId} 的签发已吊销，原凭据立即失效。`
++    await load({ quiet: true })
++  } catch (failure) { if (failure.name !== 'AbortError') error.value = failure.message }
++  finally { busy.value = false }
++}
++
+ onMounted(() => {
+   load()
+-  timer = setInterval(() => { if (document.visibilityState === 'visible' && !busy.value && !dialog.value) load({ quiet: true }) }, 15000)
++  timer = setInterval(() => { if (document.visibilityState === 'visible' && !busy.value && !dialog.value && !revokeDialog.value) load({ quiet: true }) }, 15000)
+ })
+ onBeforeUnmount(() => { ++requestId; clearInterval(timer); controller.abort() })
+ </script>
+@@ -200,7 +229,10 @@
+             <div class="device-hub-symbol"><Icon name="room" :size="23" /></div>
+             <div class="device-hub-identity"><strong>{{ device.name || device.deviceCode || '机器人' }}</strong><span>{{ identifier(device) }} · {{ device.roomId ? roomName(device.roomId) : '未关联直播间' }}</span></div>
+             <span :class="['device-presence', { online: presence(device) === '在线' }]">{{ presence(device) }}</span>
+-            <button class="button secondary" :disabled="busy || !rooms.length" @click="requestMove(device)">{{ device.roomId ? '调整直播间' : '关联直播间' }}</button>
++            <div class="device-hub-actions">
++              <button class="button secondary" :disabled="busy || !rooms.length" @click="requestMove(device)">{{ device.roomId ? '调整直播间' : '关联直播间' }}</button>
++              <button v-if="platformAdmin && (tenantId || accountTenantId)" class="button subtle" :disabled="busy" @click="requestRevoke(device)">{{ device.source === 'vendor' ? '释放设备' : '吊销签发' }}</button>
++            </div>
+           </article>
+         </div>
+         <p v-else-if="!readError" class="device-hub-empty">{{ platformAdmin ? '当前账号还没有关联设备。' : '当前账号还没有分配设备。请联系平台管理员分配机器人。' }}</p>
+@@ -212,5 +244,11 @@
+       <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+       <div class="dialog-actions"><button class="button secondary" :disabled="busy" @click="dialog = null">取消</button><button v-if="dialog.device?.roomId" class="button subtle" :disabled="busy" @click="unbind(dialog.device)">解除关联</button><button class="button primary" :disabled="busy || !dialog.targetRoomId" @click="bind(dialog.value, dialog.targetRoomId, true)">{{ busy ? '正在保存…' : '保存关联' }}</button></div>
+     </Dialog>
++    <Dialog v-if="revokeDialog" :title="revokeDialog.source === 'vendor' ? '释放设备' : '吊销设备签发'" @close="!busy && (revokeDialog = null)">
++      <p v-if="revokeDialog.source === 'vendor'">将 {{ identifier(revokeDialog) }} 从当前账号释放。释放后该设备可在其他账号关联使用。</p>
++      <p v-else>将吊销 {{ identifier(revokeDialog) }} 的签发。设备会立即离线，原凭据作废；如需继续使用，须在其他账号重新签发并写入新凭据。</p>
++      <p v-if="error" class="form-error" role="alert">{{ error }}</p>
++      <div class="dialog-actions"><button class="button secondary" :disabled="busy" @click="revokeDialog = null">取消</button><button class="button primary" :disabled="busy" @click="revoke(revokeDialog)">{{ busy ? '正在处理…' : (revokeDialog.source === 'vendor' ? '确认释放' : '确认吊销') }}</button></div>
++    </Dialog>
+   </section>
+ </template>

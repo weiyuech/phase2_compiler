@@ -383,3 +383,19 @@ test('releasing a vendor assignment frees the board for a different tenant', asy
   assert.equal((await put(x.admin, x.b.tenantId, roomB, { deviceId: full })).statusCode, 200,
     'the released board can be assigned to another tenant')
 })
+
+test('ambiguous short code cannot release an arbitrary vendor board', async t => {
+  const x = await setup(t)
+  const roomA = await x.room(x.a, 'Holder')
+  const another = 'BEEFA3A890DC'
+  x.state({ devices: [{ device_id: full, device_code: code }, { device_id: another, device_code: code }], bindings: {} })
+  assert.equal((await x.call(x.admin, 'PUT', '/api/v1/admin/customers/' + x.a.tenantId + '/sets/' + roomA + '/device', { deviceId: full })).statusCode, 200)
+  const secondRoom = await x.room(x.a, 'Holder 2')
+  assert.equal((await x.call(x.admin, 'PUT', '/api/v1/admin/customers/' + x.a.tenantId + '/sets/' + secondRoom + '/device', { deviceId: another })).statusCode, 200)
+  const ambiguous = await x.call(x.admin, 'POST', '/api/v1/admin/customers/' + x.a.tenantId + '/devices/release', { deviceId: code })
+  assert.equal(ambiguous.statusCode, 409)
+  assert.match(ambiguous.body, /完整 12 位编号/)
+  const exact = await x.call(x.admin, 'POST', '/api/v1/admin/customers/' + x.a.tenantId + '/devices/release', { deviceId: full })
+  assert.equal(exact.statusCode, 200)
+  assert.equal(exact.json().deviceId, full)
+})

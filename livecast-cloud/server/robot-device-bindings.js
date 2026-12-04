@@ -235,9 +235,9 @@ export function registerRobotDeviceBindings(app, { inventory, readVendor, capabi
     await requirePlatformAdmin(app.database, request.auth.userId)
     const tenantId = id(request.params.tenantId).toLowerCase()
     const value = String(request.body.deviceId || '').trim().toUpperCase()
+    if (!/^[0-9A-F]{12}$/.test(value) && !/^LC-[0-9A-F]{4}-[0-9A-F]{4}$/.test(value)) fail(400, '请提供完整设备编号或短设备码')
     const isShort = value.startsWith('LC-')
     const code = isShort ? value : deviceCode(value)
-    if (!/^[0-9A-F]{12}$/.test(value) && !/^LC-[0-9A-F]{4}-[0-9A-F]{4}$/.test(value)) fail(400, '请提供完整设备编号或短设备码')
     const reason = request.body.reason === undefined ? null : String(request.body.reason).trim().slice(0, 200) || null
     await app.audit.prepare({ tenantId, eventType: 'admin.device_binding_changed' })
     return app.database.withTenant(tenantId, async tx => {
@@ -247,6 +247,9 @@ export function registerRobotDeviceBindings(app, { inventory, readVendor, capabi
       const found = await tx.query(`SELECT a.* FROM vendor_robot_assignments a
         WHERE a.tenant_id=$1 AND (a.device_code=$2 OR a.device_id=$3)`, [tenantId, code, isShort ? null : value])
       if (!found.rows.length) return { released: false, deviceCode: code }
+      // A short code can identify more than one board. Never release an
+      // arbitrary match: require the full 12-digit id in that case.
+      if (found.rows.length > 1 && isShort) fail(409, '短设备码对应多台设备，请使用完整 12 位编号')
       const row = found.rows[0]
       await tx.query('DELETE FROM robot_room_bindings WHERE tenant_id=$1 AND vendor_assignment_id=$2', [tenantId, row.id])
       await tx.query(`INSERT INTO released_vendor_devices(id,tenant_id,device_id,device_code,released_by,reason)
