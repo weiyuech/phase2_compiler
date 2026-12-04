@@ -107,3 +107,77 @@ test('one-time issuance, atomic binding and batch, tenant scope and irreversible
     GROUP BY event_type ORDER BY event_type`))
   assert.deepEqual(rows, [{ event_type: 'admin.device_binding_changed', n: 1 }, { event_type: 'admin.device_issued', n: 3 }])
 })
+
+test('revocation invalidates the token immediately, frees the board, and is idempotent', async t => {
+  const database = await createDatabase()
+  await database.migrate()
+  const app = await buildApp({ database, origin, registerRoutes: api => registerRobotIssuance(api, { inventory: [] }) })
+  t.after(async () => { await app.close(); await database.close() })
+  async function user(name) {
+    const reply = await app.inject({ method: 'POST', url: '/api/v1/auth/register',
+      headers: { origin, 'x-livecast-request': '1' }, payload: { name, email: name + '@rv.test.local', password: 'factory-integration-2026' } })
+    assert.equal(reply.statusCode, 201)
+    const { user, csrfToken } = reply.json()
+    return { ...user, headers: { origin, 'x-livecast-request': '1', cookie: reply.headers['set-cookie'].split(';')[0], 'x-csrf-token': csrfToken } }
+  }
+  const admin = await user('revoker'), tenantA = await user('owner-a'), tenantB = await user('owner-b')
+  await database.transaction(async tx => {
+    await tx.query('RESET ROLE')
+    await tx.query('INSERT INTO platform_admins(user_id) VALUES($1)', [admin.id])
+  })
+  const makeRoom = async owner => {
+    const reply = await app.inject({ method: 'POST', url: '/api/v1/rooms', headers: owner.headers, payload: { name: 'R' } })
+    assert.equal(reply.statusCode, 201)
+    return reply.json().room.id
+  }
+  const roomA = await makeRoom(tenantA)
+  const board = 'C0FFEE123456'
+  const issue = (who, tenant, payload) => app.inject({ method: 'POST', headers: who.headers,
+    url: `/api/v1/admin/customers/${tenant}/devices/issue`, payload })
+  const revoke = (who, tenant, payload) => app.inject({ method: 'POST', headers: who.headers,
+    url: `/api/v1/admin/customers/${tenant}/devices/revoke`, payload })
+  const identity = { deviceId: board, deviceCode: deviceCode(board), tenantId: tenantA.tenantId, name: 'Board' }
+
+  const issued = await issue(admin, tenantA.tenantId, { deviceId: board, roomId: roomA, name: 'Board' })
+  assert.equal(issued.statusCode, 201)
+  const token = issued.json().device.token
+
+  // Non-admin cannot revoke.
+  assert.equal((await revoke(tenantA, tenantA.tenantId, { deviceId: board })).statusCode, 403)
+  assert.equal((await revoke(admin, tenantA.tenantId, { deviceId: 'NOPE' })).statusCode, 400)
+
+  const result = await revoke(admin, tenantA.tenantId, { deviceId: deviceCode(board), reason: '转售' })
+  assert.equal(result.statusCode, 200)
+  assert.deepEqual(result.json(), { revoked: true, deviceId: board, deviceCode: deviceCode(board) })
+  assert.equal(result.headers['cache-control'], 'no-store')
+
+  // RFC 7009: the token cannot be used again, and rollback to an old image
+  // cannot authenticate it either because the live row is gone.
+  assert.equal(await authenticateIssuedRobot(database, board, digest(token)), null)
+  assert.deepEqual(await database.withTenant(tenantA.tenantId, tx => listIssuedRobots(tx, tenantA.tenantId)), [])
+  const tombstone = await database.withTenant(tenantA.tenantId, tx =>
+    tx.query('SELECT device_id,revoked_by,reason,token_hash_burned FROM revoked_robot_devices'))
+  assert.equal(tombstone.rows.length, 1)
+  assert.equal(tombstone.rows[0].device_id, board)
+  assert.equal(tombstone.rows[0].revoked_by, admin.id)
+  assert.equal(tombstone.rows[0].reason, '转售')
+  assert.notEqual(tombstone.rows[0].token_hash_burned, digest(token))
+  // Binding was removed with the revocation.
+  const bindings = await database.withTenant(tenantA.tenantId, tx =>
+    tx.query('SELECT 1 FROM robot_room_bindings WHERE device_id=$1', [board]))
+  assert.equal(bindings.rows.length, 0)
+
+  // Revoking again is HTTP 200 with revoked:false.
+  const again = await revoke(admin, tenantA.tenantId, { deviceId: board })
+  assert.equal(again.statusCode, 200)
+  assert.equal(again.json().revoked, false)
+
+  // The board is reusable by a different tenant with a fresh token.
+  const reissued = await issue(admin, tenantB.tenantId, { deviceId: board, name: 'Second owner' })
+  assert.equal(reissued.statusCode, 201, 'the short code reservation was released')
+  const newToken = reissued.json().device.token
+  assert.notEqual(newToken, token, 'a new credential is generated')
+  assert.deepEqual(await authenticateIssuedRobot(database, board, digest(newToken)),
+    { deviceId: board, deviceCode: deviceCode(board), tenantId: tenantB.tenantId, name: 'Second owner' })
+  assert.equal(await authenticateIssuedRobot(database, board, digest(token)), null, 'old token still rejected')
+})

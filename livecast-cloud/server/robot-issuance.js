@@ -115,4 +115,42 @@ export function registerRobotIssuance(app, { inventory = [], readVendor } = {}) 
 
   app.post(path, (request, reply) => issue(request, reply, true))
   app.post(path + '/batch', (request, reply) => issue(request, reply, false))
+
+  // RFC 7009 section 2.2: revoking an unknown or already-revoked credential is
+  // still HTTP 200. The desired state (no valid credential) already holds.
+  const revokePath = '/api/v1/admin/customers/:tenantId/devices/revoke'
+  app.post(revokePath, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    object(request.body, ['deviceId', 'reason'], ['deviceId'])
+    const actorUserId = request.auth.userId
+    const tenantId = id(request.params.tenantId).toLowerCase()
+    const value = String(request.body.deviceId || '').trim().toUpperCase()
+    if (!fullId.test(value) && !shortCode.test(value)) fail(400, '请提供完整设备编号或短设备码')
+    const reason = request.body.reason === undefined ? null
+      : text(request.body.reason, '吊销原因', 200, { empty: true }) || null
+    await app.audit.prepare({ tenantId, eventType: 'admin.device_binding_changed' })
+    return app.database.withTenant(tenantId, async tx => {
+      await requirePlatformAdmin(tx, actorUserId, { lock: true })
+      const tenant = await tx.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [tenantId])
+      if (!tenant.rows.length) fail(404, '未找到此客户')
+      const found = await tx.query(`SELECT id,device_id,device_code,name FROM issued_robot_devices
+        WHERE tenant_id=$1 AND (device_id=$2 OR device_code=$2)`, [tenantId, value])
+      if (!found.rows.length) return { revoked: false, deviceId: value }
+      const row = found.rows[0]
+      // A bound device must be unbound before its credential can be revoked.
+      await tx.query('DELETE FROM robot_room_bindings WHERE tenant_id=$1 AND device_id=$2', [tenantId, row.device_id])
+      // Tombstone without storing a usable hash. The live row (and therefore
+      // the only authenticatable hash) is deleted below in the same tx.
+      await tx.query(`INSERT INTO revoked_robot_devices
+        (id,tenant_id,device_id,device_code,name,token_hash_burned,revoked_by,reason)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [randomUUID(), tenantId, row.device_id, row.device_code,
+          row.name, '0'.repeat(64), actorUserId, reason])
+      await tx.query('DELETE FROM issued_robot_devices WHERE id=$1', [row.id])
+      // Release the short code so a different account can issue this board.
+      await tx.query('SELECT livecast_release_robot_code($1)', [row.device_code])
+      await app.audit.recordWithinTenant(tx, { tenantId, actorUserId, targetId: row.id,
+        eventType: 'admin.device_binding_changed', outcome: 'success' })
+      return { revoked: true, deviceId: row.device_id, deviceCode: row.device_code }
+    })
+  })
 }
