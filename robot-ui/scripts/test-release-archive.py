@@ -91,7 +91,12 @@ class ArchiveTest(unittest.TestCase):
                 self.assertEqual(archive.required_checks(tag), archive.LEGACY_CHECKS)
                 self.write_fixture(tag)
                 archive.validate_files(self.source, self.release, tag, COMMIT)
-        for tag in ['v1.1.0-test.7', 'v1.1.0-test.10', 'v1.1.1-test.0', 'v2.0.0-test.0']:
+        for tag in ['v1.1.0-test.7', 'v1.1.0-test.9']:
+            with self.subTest(tag=tag):
+                self.assertEqual(archive.required_checks(tag), archive.CADENCE_CHECKS)
+                self.write_fixture(tag)
+                archive.validate_files(self.source, self.release, tag, COMMIT)
+        for tag in ['v1.1.0-test.10', 'v1.1.1-test.0', 'v2.0.0-test.0']:
             with self.subTest(tag=tag):
                 self.assertEqual(archive.required_checks(tag), archive.CHECKS)
                 self.write_fixture(tag)

@@ -12,7 +12,10 @@ import zipfile
 
 LEGACY_CHECKS = {'runtime', 'packaged-layout', 'ffmpeg-pcm', 'ffplay', 'windows-pause-resume',
                  'sharp', 'onnx-models', 'ocr-pipeline', 'packaged-native-bindings'}
-CHECKS = LEGACY_CHECKS | {'audio-send-cadence'}
+CADENCE_CHECKS = LEGACY_CHECKS | {'audio-send-cadence'}
+# 1.1.0-test.10 adds the app-local VC++ runtime check: a copied win-unpacked
+# folder runs no installer, so the CRT must be inside the package.
+CHECKS = CADENCE_CHECKS | {'vc-runtime-applocal'}
 ARCHIVE = 'streaming_app.zip'
 
 
@@ -27,7 +30,9 @@ def required_checks(tag):
     # Published older artifacts cannot gain a check retroactively. New releases
     # must not downgrade to the legacy report just because it still says passed.
     version = tuple(int(part) for part in match.groups())
-    return CHECKS if version >= (1, 1, 0, 7) else LEGACY_CHECKS
+    if version >= (1, 1, 0, 10):
+        return CHECKS
+    return CADENCE_CHECKS if version >= (1, 1, 0, 7) else LEGACY_CHECKS
 
 
 def command(*args):
