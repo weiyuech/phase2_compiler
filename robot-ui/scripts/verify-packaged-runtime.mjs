@@ -17,6 +17,7 @@ import { mkdtemp, mkdir, open, readFile, realpath, rm, stat, writeFile } from 'n
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { VC_RUNTIME_REQUIRED } from './lib/vc-runtime.mjs'
 
 export const SYNTHETIC_TEXT = 'ROBOT 12345'
 export const MODEL_FILES = Object.freeze([
@@ -341,6 +342,24 @@ export async function verifyPackagedRuntime({ backendRoot, localPreflight = fals
     }
     requireBackend = createRequire(join(root, 'package.json'))
     return { files }
+  })
+  await check('vc-runtime-applocal', async () => {
+    // A copied win-unpacked folder runs no installer, so the CRT must be inside
+    // the package. A CI runner always has its own runtime, which is exactly why
+    // this check must look at the files rather than trust a successful load.
+    if (process.platform !== 'win32') {
+      return { notRun: true, reason: 'Windows app-local VC++ runtime is only verifiable on Windows' }
+    }
+    const directory = 'node_modules/onnxruntime-node/bin/napi-v6/win32/x64'
+    const files = []
+    for (const name of VC_RUNTIME_REQUIRED) {
+      const file = await realpath(join(root, directory, name))
+      assertContained(join(root, 'node_modules'), file, 'Bundled VC++ runtime')
+      const info = await stat(file)
+      assert.ok(info.isFile() && info.size > 0, 'Bundled VC++ runtime file is empty: ' + name)
+      files.push({ name, bytes: info.size })
+    }
+    return { files, resolution: 'app-local next to onnxruntime.dll' }
   })
   await check('audio-send-cadence', async () => {
     // Measure the exact packaged production helper before native OCR work. This

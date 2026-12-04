@@ -52,6 +52,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
+import { explainNativeError, isNativeLoadFailure } from './lib/native-error-hint.mjs'
 import LiveMonitor     from './components/LiveMonitor.vue'
 import Controls        from './components/Controls.vue'
 import PointEditor     from './components/PointEditor.vue'
@@ -197,7 +198,13 @@ async function connectWS() {
       try {
         const { type, data } = JSON.parse(e.data)
         if (type === 'ERROR' && data?.message) {
-          ElMessage.error({ message: data.message, duration: 8000, showClose: true })
+          // 原生模块加载失败的原始文案对客户没有意义，补一句能照着做的说明，
+          // 并留足阅读时间（默认 8 秒读不完）。
+          ElMessage.error({
+            message: explainNativeError(data.message),
+            duration: isNativeLoadFailure(data.message) ? 20000 : 8000,
+            showClose: true,
+          })
         }
       } catch { /* Ignore non-JSON frames. */ }
     })

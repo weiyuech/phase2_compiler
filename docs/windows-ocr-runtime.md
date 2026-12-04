@@ -15,9 +15,34 @@
    `dxcompiler.dll`、`dxil.dll`。缺失时重新安装完整应用，并检查安全软件隔离记录。
    文件齐全但仍失败时，收集应用版本、Windows 版本和完整后端日志继续排查。
 
+已确认真机案例（2026-12-04，Windows 11）：该目录 5 个文件齐全且字节数与构建产物
+逐一相同（`onnxruntime.dll` 23595552、`onnxruntime_binding.node` 294944 等），
+`Test-Path C:\Windows\System32\msvcp140.dll` 与 `vcruntime140_1.dll` 均为 `False`，
+装 `vc_redist.x64.exe` 后恢复。即错误 126 指向 `.node` 时，**先查系统运行库，再怀疑
+打包漏文件**。
+
 ONNX Runtime 官方注明 [Windows 需要 Visual C++ 运行库](https://onnxruntime.ai/docs/install/)。
 仓库中运行库下载和 NSIS 安装逻辑此前均被注释，导致安装包未补齐此依赖。
 这能解释干净用户环境加载失败，但不能仅据这一错误断言具体缺少哪个 DLL。
+
+## 应用内自带 CRT（2026-12-04 起）
+
+`win-unpacked` 文件夹**没有任何安装步骤**，NSIS 的 `customInstall` 不会执行，所以只发
+文件夹（而不是 `Setup.exe`）时，客户机器永远拿不到 VC++ 运行库。2026-12-04 起
+`robot-ui/scripts/prepare-backend.mjs` 在 Windows 构建时把 `msvcp140.dll`、
+`vcruntime140.dll`、`vcruntime140_1.dll`（以及构建机存在的 `msvcp140_1/2.dll`、
+`concrt140.dll`）复制到
+`resources/backend/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/`，与
+`onnxruntime_binding.node` 同目录。Node 以 `LOAD_WITH_ALTERED_SEARCH_PATH` 加载
+`.node`，依赖优先从该目录解析，因此干净机器不装运行库也能跑。
+
+- 构建机缺少必需 DLL 时构建直接失败，不再产出"能装但用不了"的包。
+- `verify-packaged-runtime.mjs` 增加 `vc-runtime-applocal` 检查；
+  `windows-package.yml` 的打包内容检查同样列出这三个文件。
+- 安装包仍然会跑 `vc_redist`：系统级运行库对其它原生依赖依旧有用，应用内副本只是
+  让免安装目录也能跑，两者不冲突（应用内优先）。
+- 客户界面不再只显示原始 126 文案，会追加一句「缺少 VC++ 运行库，请安装
+  vc_redist.x64.exe」（`robot-ui/src/renderer/src/lib/native-error-hint.mjs`）。
 
 ## 安装包行为与验证
 

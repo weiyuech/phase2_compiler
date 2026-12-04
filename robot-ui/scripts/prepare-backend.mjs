@@ -10,6 +10,7 @@ import { join, dirname }             from 'path'
 import { fileURLToPath }             from 'url'
 import { cpSync, mkdirSync, rmSync, existsSync, writeFileSync, renameSync } from 'fs'
 import { preparePackageSeed } from './prepare-package-seed.mjs'
+import { stageVcRuntime } from './lib/vc-runtime.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const rootDir   = join(__dirname, '../../')              // robot-live-system/
@@ -68,6 +69,20 @@ if (existsSync(ortBinDir)) {
       }
     }
   }
+}
+
+// A copied win-unpacked folder never runs an installer, so the CRT has to
+// travel with the app as well. Installed copies still get the system-wide
+// runtime from vc_redist below; the app-local copy is what saves green folders.
+if (process.platform === 'win32') {
+  const ortWinDir = join(destDir, 'node_modules/onnxruntime-node/bin/napi-v6/win32/x64')
+  if (!existsSync(ortWinDir)) {
+    throw new Error('[prepare-backend] onnxruntime-node win32 binaries are missing: ' + ortWinDir)
+  }
+  const systemDir = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
+  const staged = stageVcRuntime({ sourceDir: systemDir, targetDir: ortWinDir })
+  console.log('[prepare-backend] bundled VC++ runtime next to ONNX for app-local loading →',
+    staged.map(item => `${item.name} (${item.bytes} B)`).join(', '))
 }
 
 // ONNX Runtime needs the MSVC runtime even when ngrok is disabled. Bundle it

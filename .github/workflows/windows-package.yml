@@ -123,6 +123,11 @@ jobs:
             "$root/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/DirectML.dll",
             "$root/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/dxcompiler.dll",
             "$root/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/dxil.dll",
+            # win-unpacked 走不到 NSIS 的 vc_redist，CRT 必须随包携带，
+            # 否则干净机器上直接报 Win32 126（找不到指定的模块）。
+            "$root/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/msvcp140.dll",
+            "$root/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/vcruntime140.dll",
+            "$root/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/vcruntime140_1.dll",
             "$root/node_modules/sharp"
           )
           $missing = @()
