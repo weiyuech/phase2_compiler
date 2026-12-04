@@ -1,0 +1,12 @@
+{
+  "release": "20261114-native-insertion-v25",
+  "image": "miaofei-livecast:20261114-native-insertion-v25",
+  "matchedFiles": 14,
+  "nativeInsertionEnabled": false,
+  "health": {
+    "ok": true,
+    "service": "livecast-cloud",
+    "protocolVersion": 1
+  },
+  "unauthenticatedRooms": "401"
+}

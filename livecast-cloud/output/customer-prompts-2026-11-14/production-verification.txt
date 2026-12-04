@@ -1,0 +1,4 @@
+Release: 20261114-prompts-access-v23 verified files: 6
+running miaofei-livecast:20261114-prompts-access-v23
+{"ok":true,"service":"livecast-cloud","protocolVersion":1}
+Anonymous prompt access:401; no production prompt edits performed

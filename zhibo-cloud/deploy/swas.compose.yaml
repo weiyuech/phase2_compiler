@@ -1,0 +1,24 @@
+# Resource envelope for the 2 vCPU / 4 GiB SWAS target. This does not limit
+# accounts or rooms; the collector still admits one active browser session.
+services:
+  database:
+    mem_limit: 512m
+    cpus: 0.75
+    pids_limit: 192
+  migrate:
+    mem_limit: 384m
+    cpus: 0.75
+  web:
+    mem_limit: 896m
+    cpus: 0.75
+    pids_limit: 384
+  barrage-worker:
+    mem_limit: 1400m
+    memswap_limit: 1792m
+    cpus: 1.0
+    shm_size: 512m
+    pids_limit: 192
+  barrage-egress:
+    mem_limit: 96m
+    cpus: 0.25
+    pids_limit: 32

@@ -1,0 +1,45 @@
+{
+  "name": "miaofei-livecast-cloud",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env server/index.js",
+    "dev:web": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "start": "NODE_ENV=production node --env-file-if-exists=.env server/index.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "test:browser": "node scripts/browser-smoke.mjs",
+    "migrate": "node --env-file-if-exists=.env scripts/migrate.js"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.3.14",
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/multipart": "^9.4.0",
+    "@fastify/rate-limit": "^10.3.0",
+    "@fastify/static": "^10.1.8",
+    "@huggingface/tokenizers": "0.2.0",
+    "fastify": "^5.6.2",
+    "music-metadata": "^11.16.1",
+    "onnxruntime-node": "1.22.0",
+    "pg": "^8.16.3",
+    "playwright": "1.62.1",
+    "vue": "^3.5.22",
+    "ws": "^8.19.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.4",
+    "vite": "^6.4.3"
+  },
+  "overrides": {
+    "@fastify/static": {
+      "glob": "^14.0.2"
+    },
+    "glob": {
+      "minimatch": "^11.0.1"
+    }
+  }
+}

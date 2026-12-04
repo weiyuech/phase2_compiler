@@ -1,0 +1,95 @@
+{
+  "release": "20261123-playback-scope-v66",
+  "site": "https://livecast.miaofei.cc",
+  "previousRelease": "20261122-levels-v65",
+  "status": "deployed-and-verified",
+  "productionChangedFiles": [
+    "livecast-cloud/server/barrage-documents.js",
+    "livecast-cloud/server/barrage-live.js",
+    "livecast-cloud/server/delivery-config.js",
+    "livecast-cloud/server/extensions.js",
+    "livecast-cloud/server/programs.js",
+    "livecast-cloud/server/robot-audio.js",
+    "livecast-cloud/server/robot-devices.js"
+  ],
+  "databaseSchemaChanged": false,
+  "validation": {
+    "syntax": "passed",
+    "build": "passed",
+    "fullRegression": {
+      "tests": 356,
+      "passed": 352,
+      "failed": 0,
+      "skipped": 4
+    },
+    "supplemental": {
+      "postgres": {
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      "dom": {
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0
+      },
+      "httpShutdown": {
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "candidateImageRegression": {
+      "passed": 10,
+      "failed": 0,
+      "skipped": 0
+    },
+    "administratorIntegration": {
+      "checks": 9,
+      "dispatchedRounds": 9,
+      "database": "isolated in-memory PGlite",
+      "paidProviders": "simulated",
+      "actualSpeakerPlayback": false
+    }
+  },
+  "extraFixes": [
+    "source-specific audio fingerprints",
+    "source-specific rewrite validation"
+  ],
+  "testFixtureMaintenance": "PostgreSQL test now inserts historical discounted credit lots; billing production implementation unchanged",
+  "backupDirectory": "/opt/miaofei-cloud-staging/backups/20261123-playback-scope-v66",
+  "postDeployment": {
+    "release": "20261123-playback-scope-v66",
+    "image": "miaofei-livecast:20261123-playback-scope-v66",
+    "imageId": "sha256:04a07d1860b1852efc2126ba792da44e31efd67710a051e199cb6728676c37fe",
+    "running": true,
+    "restartCount": 0,
+    "startedAt": "2026-11-23T06:15:22.001076381Z",
+    "releaseFilesVerified": 56,
+    "runningSourceFilesVerified": 7,
+    "httpsChecks": {
+      "health": 200,
+      "homepage": 200,
+      "authenticated_api": 401
+    },
+    "startupErrors": [],
+    "backup": {
+      "directory": "/opt/miaofei-cloud-staging/backups/20261123-playback-scope-v66",
+      "databaseBytes": 57879279,
+      "imageArchiveBytes": 380612101,
+      "rollbackScript": "/opt/miaofei-cloud-staging/backups/20261123-playback-scope-v66/rollback-web.sh"
+    },
+    "schemaVersionCount": 29,
+    "unaffectedContainersPreserved": true
+  },
+  "backupValidation": [
+    "pg_restore catalog listed",
+    "entire database archive decoded to /dev/null",
+    "previous image gzip integrity checked",
+    "archive SHA256 recorded on server"
+  ],
+  "limitations": [
+    "Administrator playback integration used isolated in-memory data and simulated paid providers; physical device and audible speaker playback were not checked.",
+    "Native sentence insertion is attached to stationary playback; stopping its main stream can cancel the currently attached insertion while preserving barrage collection."
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "room": "管理员／1",
+  "testMode": "configuration simulation; no robot playback",
+  "results": [
+    {
+      "label": "定点第一轮",
+      "workflow": "stationary",
+      "http": 200,
+      "status": "completed",
+      "stages": [
+        {
+          "key": "rewrite",
+          "label": "LLM 改写",
+          "status": "passed"
+        },
+        {
+          "key": "tts",
+          "label": "TTS 合成",
+          "status": "passed"
+        }
+      ],
+      "elapsedMs": 5996,
+      "text": "接下来要跟大家说的是一段虚构的验收资料，它不是实际的商品承诺哦。这款产品是卤牛肉，每袋250克，示例价39元；口味是五香的，不辣；需要冷藏保存，开袋后得尽快食用。要是想了解具体的发货和售后情况，您可以咨询客服。",
+      "durationSeconds": 22.704,
+      "bytes": 181677,
+      "audio": "定点第一轮.mp3"
+    },
+    {
+      "label": "定点第二轮",
+      "workflow": "stationary",
+      "http": 200,
+      "status": "completed",
+      "stages": [
+        {
+          "key": "rewrite",
+          "label": "LLM 改写",
+          "status": "passed"
+        },
+        {
+          "key": "tts",
+          "label": "TTS 合成",
+          "status": "passed"
+        }
+      ],
+      "elapsedMs": 5553,
+      "text": "今天给大家介绍的是一段虚构的验收资料，它不是实际商品承诺哦。资料里提到的产品是卤牛肉，每袋250克，示例价格为39元，口味是五香的，不辣。这个卤牛肉需要冷藏保存，开袋之后要尽快食用，具体的发货和售后问题，大家可以咨询客服。",
+      "durationSeconds": 22.872,
+      "bytes": 183021,
+      "audio": "定点第二轮.mp3"
+    },
+    {
+      "label": "弹幕回复",
+      "workflow": "barrage",
+      "http": 200,
+      "status": "completed",
+      "stages": [
+        {
+          "key": "filter",
+          "label": "弹幕过滤",
+          "status": "passed",
+          "reply": true
+        },
+        {
+          "key": "reply",
+          "label": "LLM 回复",
+          "status": "passed"
+        },
+        {
+          "key": "tts",
+          "label": "TTS 合成",
+          "status": "passed"
+        }
+      ],
+      "elapsedMs": 4193,
+      "text": "谢谢测试观众的提问，一袋250克，五香口味不辣哦",
+      "durationSeconds": 5.64,
+      "bytes": 45165,
+      "audio": "弹幕回复.mp3"
+    },
+    {
+      "label": "过渡播报",
+      "workflow": "transit",
+      "http": 200,
+      "status": "completed",
+      "stages": [
+        {
+          "key": "rewrite",
+          "label": "LLM 改写",
+          "status": "passed"
+        },
+        {
+          "key": "tts",
+          "label": "TTS 合成",
+          "status": "passed"
+        }
+      ],
+      "elapsedMs": 1929,
+      "text": "刚才介绍了五香卤牛肉，接下来介绍它的冷藏保存方法。",
+      "durationSeconds": 5.064,
+      "bytes": 40557,
+      "audio": "过渡播报.mp3"
+    },
+    {
+      "label": "手动播报",
+      "workflow": "manual",
+      "http": 200,
+      "status": "completed",
+      "stages": [
+        {
+          "key": "tts",
+          "label": "TTS 合成",
+          "status": "passed"
+        }
+      ],
+      "elapsedMs": 957,
+      "text": "这是一段验收音频，请确认声音清晰、完整，没有断裂。",
+      "durationSeconds": 6.048,
+      "bytes": 48429,
+      "audio": "手动播报.mp3"
+    }
+  ]
+}

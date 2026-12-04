@@ -1,0 +1,13 @@
+{
+  "interrupt": {
+    "preparedWithoutPausing": true,
+    "pausedAt": 4.904025,
+    "resumedAt": 4.92543
+  },
+  "sequential": {
+    "waitedUntilEnd": true
+  },
+  "robotHidden": true,
+  "prefetch": true,
+  "pageErrors": []
+}

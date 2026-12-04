@@ -1,0 +1,24 @@
+{
+  "release": "20261123-playback-scope-v66",
+  "image": "miaofei-livecast:20261123-playback-scope-v66",
+  "imageId": "sha256:04a07d1860b1852efc2126ba792da44e31efd67710a051e199cb6728676c37fe",
+  "running": true,
+  "restartCount": 0,
+  "startedAt": "2026-11-23T06:15:22.001076381Z",
+  "releaseFilesVerified": 56,
+  "runningSourceFilesVerified": 7,
+  "httpsChecks": {
+    "health": 200,
+    "homepage": 200,
+    "authenticated_api": 401
+  },
+  "startupErrors": [],
+  "backup": {
+    "directory": "/opt/miaofei-cloud-staging/backups/20261123-playback-scope-v66",
+    "databaseBytes": 57879279,
+    "imageArchiveBytes": 380612101,
+    "rollbackScript": "/opt/miaofei-cloud-staging/backups/20261123-playback-scope-v66/rollback-web.sh"
+  },
+  "schemaVersionCount": 29,
+  "unaffectedContainersPreserved": true
+}

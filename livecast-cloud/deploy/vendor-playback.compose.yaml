@@ -1,0 +1,12 @@
+# Mount the directory so a vendor process restart can replace its socket.
+services:
+  web:
+    environment:
+      VENDOR_ROBOT_PLAYBACK_SOCKET: /run/livecast-vendor/playback.sock
+    volumes:
+      - type: bind
+        source: ${VENDOR_ROBOT_BRIDGE_DIR:?set private vendor bridge directory}
+        target: /run/livecast-vendor
+        read_only: true
+        bind:
+          create_host_path: false

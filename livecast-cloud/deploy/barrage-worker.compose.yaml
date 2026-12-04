@@ -1,0 +1,80 @@
+# Optional overlay after compose.yaml and staging.compose.yaml. Use a random dedicated
+# token, e.g. openssl rand -hex 32. One explicitly started live room at a time.
+services:
+  web:
+    environment:
+      ROBOT_BARRAGE_ENABLED: ${ROBOT_BARRAGE_ENABLED:-0}
+      BARRAGE_WORKER_TOKEN: ${BARRAGE_WORKER_TOKEN:?set a dedicated random worker IPC token}
+    volumes:
+      - barrage-worker-ipc:/run/barrage-worker:ro
+
+  barrage-worker:
+    build:
+      context: ..
+      dockerfile: livecast-cloud/Dockerfile
+      target: barrage-worker
+    image: ${LIVECAST_BARRAGE_IMAGE:-miaofei-barrage-worker:local}
+    environment:
+      BARRAGE_WORKER_TOKEN: ${BARRAGE_WORKER_TOKEN:?set a dedicated random worker IPC token}
+      HOME: /tmp
+    network_mode: none
+    volumes:
+      - barrage-worker-ipc:/run/barrage-worker
+      - barrage-egress-ipc:/run/barrage-egress:ro
+    depends_on:
+      barrage-egress:
+        condition: service_healthy
+    user: "1000:1000"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ['/tmp:size=256m,mode=1777']
+    shm_size: 1g
+    cap_drop: [ALL]
+    # Chromium enters a chroot inside its user namespace during sandbox startup.
+    cap_add: [SYS_CHROOT]
+    # Playwright v1.62.1 utils/docker/seccomp_profile.json permits user namespaces.
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=${BARRAGE_SECCOMP_PATH:?set the absolute path to barrage-seccomp.json}
+    mem_limit: 3g
+    memswap_limit: 4g
+    cpus: 1.5
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s=require('net').connect('/run/barrage-worker/collector.sock',()=>s.end());s.on('error',()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  barrage-egress:
+    build:
+      context: ..
+      dockerfile: livecast-cloud/Dockerfile
+      target: barrage-egress
+    image: ${LIVECAST_BARRAGE_EGRESS_IMAGE:-miaofei-barrage-egress:local}
+    environment:
+      BARRAGE_DENY_IPS: ${BARRAGE_DENY_IPS:?set all public IPv4 addresses of this host and its ingress}
+    networks: [barrage-public]
+    volumes:
+      - barrage-egress-ipc:/run/barrage-egress
+    user: "1000:1000"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 32
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s=require('net').connect('/run/barrage-egress/proxy.sock',()=>s.end());s.on('error',()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  barrage-worker-ipc:
+  barrage-egress-ipc:
+networks:
+  barrage-public: {}
