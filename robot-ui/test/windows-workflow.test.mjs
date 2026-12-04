@@ -7,6 +7,25 @@ const begin = workflow.indexOf('      - name: Verify packaged Electron audio and
 const end = workflow.indexOf('      - name:', begin + 10)
 const nativeStep = workflow.slice(begin, end)
 
+test('Windows delivery proves ONNX resolves the VC++ runtime from the package', () => {
+  const start = workflow.indexOf('      - name: Verify ONNX resolves the VC++ runtime from the package')
+  assert.ok(start > 0, 'The CRT resolution gate is missing')
+  const finish = workflow.indexOf('      - name:', start + 10)
+  assert.ok(finish > start)
+  const step = workflow.slice(start, finish)
+  // The runner always has its own VC++ runtime, so "the files exist" and "the
+  // addon loads" both pass even when resolution falls back to System32.
+  assert.match(step, /Start-Process -FilePath \$exe -ArgumentList/)
+  assert.match(step, /robot-live-ui\.exe/)
+  assert.match(step, /Get-Process -Id \$proc\.Id/)
+  assert.ok(step.includes('.Modules'), 'The gate must read the loaded module list')
+  assert.ok(step.includes("-notlike ($ortDir + '\\*')"), 'The gate must reject a runtime loaded from outside the package')
+  assert.match(step, /msvcp140\.dll/)
+  assert.match(step, /throw/)
+  assert.match(step, /Stop-Process -Id \$proc\.Id -Force/)
+  assert.match(step, /Remove-Item Env:ELECTRON_RUN_AS_NODE/)
+})
+
 test('Windows native gate waits for the exact GUI process and requires its finished report', () => {
   assert.ok(begin >= 0 && end > begin)
   assert.match(nativeStep, /Start-Process[^\r\n]*-Wait[^\r\n]*-PassThru/)

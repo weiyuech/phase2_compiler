@@ -138,6 +138,66 @@ jobs:
           }
           Write-Host "打包内容检查通过"
 
+      # 「文件在包里」不等于「真的从包里加载」。CI runner 自带 VC++ 运行库，
+      # 万一 Windows 优先用 System32 那份，上面两项检查照样通过，干净机器仍然挂。
+      # 这一项启动一个只加载 onnxruntime 的子进程，直接读它加载到的模块路径，
+      # 证明 onnxruntime.dll 的 msvcp140 来自包内副本，而不是系统目录。
+      - name: Verify ONNX resolves the VC++ runtime from the package
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'release/win-unpacked/robot-live-ui.exe').Path
+          $backend = (Resolve-Path 'release/win-unpacked/resources/backend').Path
+          $ortDir = (Resolve-Path (Join-Path $backend 'node_modules/onnxruntime-node/bin/napi-v6/win32/x64')).Path
+          $probe = Join-Path $env:RUNNER_TEMP 'crt-resolution-probe.cjs'
+          $lines = @(
+            "const ort = require(process.env.PROBE_ORT)",
+            "if (!ort || !ort.InferenceSession) throw new Error('onnxruntime did not expose InferenceSession')",
+            "console.log('PROBE_READY')",
+            "setTimeout(function () {}, 60000)"
+          )
+          Set-Content -LiteralPath $probe -Value $lines -Encoding UTF8
+          $out = Join-Path $env:RUNNER_TEMP 'crt-probe-out.txt'
+          $err = Join-Path $env:RUNNER_TEMP 'crt-probe-err.txt'
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          $env:PROBE_ORT = (Join-Path $backend 'node_modules/onnxruntime-node')
+          $proc = $null
+          try {
+            $proc = Start-Process -FilePath $exe -ArgumentList @(('"' + $probe + '"')) -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            $deadline = (Get-Date).AddSeconds(45)
+            $ready = $false
+            while ((Get-Date) -lt $deadline) {
+              if ($proc.HasExited) { break }
+              if ((Test-Path $out) -and (Select-String -Path $out -Pattern 'PROBE_READY' -Quiet -ErrorAction SilentlyContinue)) { $ready = $true; break }
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $ready) {
+              foreach ($f in @($out, $err)) { if (Test-Path $f) { Write-Host "----- $(Split-Path $f -Leaf) -----"; Get-Content $f } }
+              throw 'The ONNX probe did not load onnxruntime-node'
+            }
+            # 依赖在 DLL 加载时一并解析，模块列表可能比 PROBE_READY 晚一拍。
+            $loaded = @()
+            for ($i = 0; $i -lt 20 -and $loaded.Count -eq 0; $i++) {
+              $loaded = @((Get-Process -Id $proc.Id -ErrorAction SilentlyContinue).Modules |
+                Where-Object { $_.ModuleName -match '^(msvcp140|vcruntime140)' })
+              if ($loaded.Count -eq 0) { Start-Sleep -Milliseconds 300 }
+            }
+            if ($loaded.Count -eq 0) { throw 'No MSVC runtime module was loaded; app-local resolution cannot be proven' }
+            foreach ($m in $loaded) { Write-Host ("  " + $m.ModuleName + " -> " + $m.FileName) }
+            if (-not ($loaded | Where-Object { $_.ModuleName -eq 'msvcp140.dll' })) {
+              throw 'msvcp140.dll was not loaded by the ONNX probe'
+            }
+            $outside = @($loaded | Where-Object { $_.FileName -notlike ($ortDir + '\*') })
+            if ($outside.Count -gt 0) {
+              throw ('The VC++ runtime was loaded from outside the package: ' + (($outside | ForEach-Object { $_.FileName }) -join '; '))
+            }
+            Write-Host 'ONNX loads the VC++ runtime from the package, not System32'
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+            Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+            Remove-Item Env:PROBE_ORT -ErrorAction SilentlyContinue
+          }
+
       # 验证实际应用/后端连接。音频解码和 OCR 另由 native 检查验证，
       # 后端就绪本身不代表 OCR 模型已成功初始化。
       - name: Smoke test — packaged app must start its backend

@@ -44,6 +44,18 @@ ONNX Runtime 官方注明 [Windows 需要 Visual C++ 运行库](https://onnxrunt
 - 客户界面不再只显示原始 126 文案，会追加一句「缺少 VC++ 运行库，请安装
   vc_redist.x64.exe」（`robot-ui/src/renderer/src/lib/native-error-hint.mjs`）。
 
+### 为什么还要单独验「从包里加载」
+
+CI runner 自带 VC++ 运行库，所以「包里有这三个文件」和「onnxruntime 能加载」两项都会
+通过，哪怕 Windows 实际用的是 System32 那份。`windows-package.yml` 里的
+「Verify ONNX resolves the VC++ runtime from the package」启动一个只加载
+`onnxruntime-node` 的 Electron 子进程，读它的模块列表，要求 `msvcp140.dll` 与
+`vcruntime140*.dll` 的路径都落在包内目录，否则构建失败。
+
+它证明的是**加载优先级**：Node 以 `LOAD_WITH_ALTERED_SEARCH_PATH` 加载 `.node`，
+依赖优先从 `.node` 所在目录解析，因此包内副本会赢过 System32。这比「文件存在」强，
+但仍不等于在真机上真的跑过一次 OCR——干净机器验收依旧要做。
+
 ## 安装包行为与验证
 
 Windows 构建从微软下载运行库，验证有效的 Microsoft Authenticode 签名后嵌入 NSIS。
